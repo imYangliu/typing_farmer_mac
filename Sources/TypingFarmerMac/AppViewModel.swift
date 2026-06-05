@@ -1,0 +1,232 @@
+import AppKit
+import Foundation
+import SwiftUI
+import TypingFarmerCore
+
+@MainActor
+final class AppViewModel: ObservableObject {
+    @Published private(set) var state: GameState
+    @Published private(set) var permissionStatus: InputMonitor.PermissionStatus = .notAuthorized
+    @Published private(set) var pomodoro: PomodoroTimerModel
+    @Published var newTaskTitle = ""
+    @Published var selectedTab: AppTab = .farm
+    @Published var lastError: String?
+
+    let crops = CropDefinition.defaults
+
+    private let store: PersistenceStore
+    private lazy var monitor = InputMonitor { [weak self] event in
+        DispatchQueue.main.async {
+            self?.applyInput(event)
+        }
+    }
+    private var timer: Timer?
+
+    init(store: PersistenceStore) {
+        self.store = store
+        do {
+            let loadedState = try store.load()
+            state = loadedState
+            pomodoro = PomodoroTimerModel(settings: loadedState.pomodoroSettings)
+        } catch {
+            state = .defaultState()
+            pomodoro = PomodoroTimerModel()
+            lastError = "读取存档失败，已使用默认农场。"
+        }
+    }
+
+    var cropsByID: [String: CropDefinition] {
+        Dictionary(uniqueKeysWithValues: crops.map { ($0.id, $0) })
+    }
+
+    var unlockedCrops: [CropDefinition] {
+        crops.filter { state.unlockedCropIDs.contains($0.id) }
+    }
+
+    var lockedCrops: [CropDefinition] {
+        crops.filter { !state.unlockedCropIDs.contains($0.id) }
+    }
+
+    var todayStats: DailyStats {
+        FarmEngine(state: state, cropDefinitions: crops).todayStats()
+    }
+
+    var selectedCrop: CropDefinition? {
+        cropsByID[state.selectedCropID]
+    }
+
+    func startInputMonitoring() {
+        permissionStatus = monitor.refreshPermissionStatus()
+        guard permissionStatus == .authorized else {
+            return
+        }
+        if !monitor.start() {
+            lastError = "输入监听启动失败，请确认辅助功能权限。"
+        }
+    }
+
+    func requestAccessibilityPermission() {
+        InputMonitor.requestAccessibilityPermissionPrompt()
+        permissionStatus = monitor.refreshPermissionStatus()
+    }
+
+    func refreshPermission() {
+        startInputMonitoring()
+    }
+
+    func applyInput(_ event: InputEvent) {
+        guard permissionStatus == .authorized else {
+            return
+        }
+        updateState { engine in
+            engine.apply(event)
+        }
+    }
+
+    func harvest(keyID: String) {
+        updateState { engine in
+            _ = engine.harvest(keyID: keyID)
+        }
+    }
+
+    func plant(cropID: String, in keyID: String) {
+        updateState { engine in
+            _ = engine.plant(cropID: cropID, in: keyID)
+        }
+    }
+
+    func unlockCrop(id: String) {
+        updateState { engine in
+            _ = engine.unlockCrop(id: id)
+        }
+    }
+
+    func selectCrop(id: String) {
+        updateState { engine in
+            _ = engine.selectCrop(id: id)
+        }
+    }
+
+    func addTask() {
+        let title = newTaskTitle
+        newTaskTitle = ""
+        updateState { engine in
+            engine.addTask(title: title)
+        }
+    }
+
+    func toggleTask(id: UUID) {
+        updateState { engine in
+            _ = engine.toggleTask(id: id)
+        }
+    }
+
+    func deleteTask(id: UUID) {
+        updateState { engine in
+            _ = engine.deleteTask(id: id)
+        }
+    }
+
+    func setPomodoroDuration(_ minutes: Int) {
+        pomodoro.setDurationMinutes(minutes)
+        state.pomodoroSettings = PomodoroSettings(durationMinutes: pomodoro.durationMinutes)
+        save()
+    }
+
+    func startPomodoro() {
+        pomodoro.start()
+        scheduleTimer()
+    }
+
+    func pausePomodoro() {
+        pomodoro.pause()
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func resetPomodoro() {
+        pomodoro.reset()
+        timer?.invalidate()
+        timer = nil
+    }
+
+    func resetFarm() {
+        state = .defaultState()
+        pomodoro = PomodoroTimerModel()
+        newTaskTitle = ""
+        save()
+    }
+
+    func quit() {
+        NSApplication.shared.terminate(nil)
+    }
+
+    func setAlwaysOnTop(_ isAlwaysOnTop: Bool) {
+        state.windowSettings.isAlwaysOnTop = isAlwaysOnTop
+        save()
+        NotificationCenter.default.post(name: .typingFarmerAlwaysOnTopChanged, object: nil)
+    }
+
+    func setWindowVisible(_ isVisible: Bool) {
+        state.windowSettings.isVisible = isVisible
+        save()
+    }
+
+    func updateWindowFrame(x: Double, y: Double, width: Double, height: Double) {
+        state.windowSettings.x = x
+        state.windowSettings.y = y
+        state.windowSettings.width = width
+        state.windowSettings.height = height
+        save()
+    }
+
+    private func scheduleTimer() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            Task { @MainActor in
+                guard let self else {
+                    timer.invalidate()
+                    return
+                }
+                let completed = self.pomodoro.advance(seconds: 1)
+                if completed > 0 {
+                    timer.invalidate()
+                    self.timer = nil
+                    self.updateState { engine in
+                        engine.recordFocusSession()
+                    }
+                }
+            }
+        }
+    }
+
+    private func updateState(_ mutation: (inout FarmEngine) -> Void) {
+        var engine = FarmEngine(state: state, cropDefinitions: crops)
+        mutation(&engine)
+        state = engine.state
+        save()
+    }
+
+    private func save() {
+        do {
+            try store.save(state)
+            lastError = nil
+        } catch {
+            lastError = "保存失败：\(error.localizedDescription)"
+        }
+    }
+}
+
+extension Notification.Name {
+    static let typingFarmerAlwaysOnTopChanged = Notification.Name("typingFarmerAlwaysOnTopChanged")
+}
+
+enum AppTab: String, CaseIterable, Identifiable {
+    case farm = "农场"
+    case focus = "专注"
+    case settings = "设置"
+
+    var id: String {
+        rawValue
+    }
+}
