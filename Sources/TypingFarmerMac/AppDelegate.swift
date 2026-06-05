@@ -40,7 +40,7 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         self.model = model
 
         let settings = model.state.windowSettings
-        let initialSize = NSSize(width: settings.width, height: settings.height)
+        let initialSize = NSSize(width: max(1040, settings.width), height: max(680, settings.height))
         let rect: NSRect
         if let x = settings.x, let y = settings.y {
             rect = NSRect(x: x, y: y, width: initialSize.width, height: initialSize.height)
@@ -62,7 +62,7 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.level = settings.isAlwaysOnTop ? .floating : .normal
-        window.minSize = NSSize(width: 900, height: 600)
+        window.minSize = NSSize(width: 1040, height: 680)
         window.standardWindowButton(.closeButton)?.isHidden = true
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true

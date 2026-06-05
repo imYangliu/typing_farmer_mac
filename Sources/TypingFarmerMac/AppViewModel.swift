@@ -8,6 +8,7 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var state: GameState
     @Published private(set) var permissionStatus: InputMonitor.PermissionStatus = .notAuthorized
     @Published private(set) var pomodoro: PomodoroTimerModel
+    @Published private(set) var harvestAnimationEvent: HarvestAnimationEvent?
     @Published var newTaskTitle = ""
     @Published var selectedTab: AppTab = .farm
     @Published var lastError: String?
@@ -21,6 +22,7 @@ final class AppViewModel: ObservableObject {
         }
     }
     private var timer: Timer?
+    private var petDogTimer: Timer?
 
     init(store: PersistenceStore) {
         self.store = store
@@ -33,6 +35,12 @@ final class AppViewModel: ObservableObject {
             pomodoro = PomodoroTimerModel()
             lastError = "读取存档失败，已使用默认农场。"
         }
+        schedulePetDogTimer()
+    }
+
+    deinit {
+        timer?.invalidate()
+        petDogTimer?.invalidate()
     }
 
     var cropsByID: [String: CropDefinition] {
@@ -84,8 +92,20 @@ final class AppViewModel: ObservableObject {
     }
 
     func harvest(keyID: String) {
+        var animationEvent: HarvestAnimationEvent?
         updateState { engine in
-            _ = engine.harvest(keyID: keyID)
+            if let plot = engine.state.keyPlots.first(where: { $0.keyID == keyID }),
+               let coins = engine.harvest(keyID: keyID) {
+                animationEvent = HarvestAnimationEvent(
+                    keyID: plot.keyID,
+                    keyCode: plot.keyCode,
+                    coins: coins,
+                    source: .player
+                )
+            }
+        }
+        if let animationEvent {
+            harvestAnimationEvent = animationEvent
         }
     }
 
@@ -153,6 +173,7 @@ final class AppViewModel: ObservableObject {
     func resetFarm() {
         state = .defaultState()
         pomodoro = PomodoroTimerModel()
+        harvestAnimationEvent = nil
         newTaskTitle = ""
         save()
     }
@@ -200,6 +221,32 @@ final class AppViewModel: ObservableObject {
         }
     }
 
+    private func schedulePetDogTimer() {
+        petDogTimer?.invalidate()
+        petDogTimer = Timer.scheduledTimer(withTimeInterval: 24, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.performPetDogHarvest()
+            }
+        }
+        petDogTimer?.tolerance = 6
+    }
+
+    private func performPetDogHarvest() {
+        var engine = FarmEngine(state: state, cropDefinitions: crops)
+        guard let result = engine.autoHarvestMaturePlot() else {
+            return
+        }
+
+        state = engine.state
+        harvestAnimationEvent = HarvestAnimationEvent(
+            keyID: result.keyID,
+            keyCode: result.keyCode,
+            coins: result.coins,
+            source: .petDog
+        )
+        save()
+    }
+
     private func updateState(_ mutation: (inout FarmEngine) -> Void) {
         var engine = FarmEngine(state: state, cropDefinitions: crops)
         mutation(&engine)
@@ -229,4 +276,18 @@ enum AppTab: String, CaseIterable, Identifiable {
     var id: String {
         rawValue
     }
+}
+
+struct HarvestAnimationEvent: Equatable, Identifiable {
+    enum Source: Equatable {
+        case player
+        case petDog
+    }
+
+    let id = UUID()
+    let keyID: String
+    let keyCode: Int
+    let coins: Int
+    let source: Source
+    let timestamp = Date()
 }

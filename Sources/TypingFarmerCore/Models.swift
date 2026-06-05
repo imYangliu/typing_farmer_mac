@@ -119,6 +119,20 @@ public struct KeyPlotState: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct HarvestResult: Codable, Equatable, Sendable {
+    public var keyID: String
+    public var keyCode: Int
+    public var cropID: String
+    public var coins: Int
+
+    public init(keyID: String, keyCode: Int, cropID: String, coins: Int) {
+        self.keyID = keyID
+        self.keyCode = keyCode
+        self.cropID = cropID
+        self.coins = max(0, coins)
+    }
+}
+
 public struct KeyboardKeyDefinition: Codable, Equatable, Identifiable, Sendable {
     public var keyID: String
     public var keyCode: Int
@@ -289,15 +303,15 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         isVisible: Bool = true,
         x: Double? = nil,
         y: Double? = nil,
-        width: Double = 900,
-        height: Double = 600
+        width: Double = 1040,
+        height: Double = 680
     ) {
         self.isAlwaysOnTop = isAlwaysOnTop
         self.isVisible = isVisible
         self.x = x
         self.y = y
-        self.width = max(900, width)
-        self.height = max(600, height)
+        self.width = max(1040, width)
+        self.height = max(680, height)
     }
 }
 

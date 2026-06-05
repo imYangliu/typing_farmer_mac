@@ -50,6 +50,32 @@ public struct FarmEngine {
     }
 
     @discardableResult
+    public mutating func autoHarvestMaturePlot() -> HarvestResult? {
+        guard let index = state.keyPlots.firstIndex(where: { plot in
+            guard state.unlockedCropIDs.contains(plot.cropID),
+                  let crop = cropsByID[plot.cropID] else {
+                return false
+            }
+            return plot.progress >= crop.growRequirement
+        }) else {
+            return nil
+        }
+
+        let plot = state.keyPlots[index]
+        guard let crop = cropsByID[plot.cropID],
+              let coins = harvest(keyID: plot.keyID) else {
+            return nil
+        }
+
+        return HarvestResult(
+            keyID: plot.keyID,
+            keyCode: plot.keyCode,
+            cropID: crop.id,
+            coins: coins
+        )
+    }
+
+    @discardableResult
     public mutating func unlockCrop(id: String) -> Bool {
         guard let crop = cropsByID[id],
               !state.unlockedCropIDs.contains(id),
