@@ -289,15 +289,15 @@ public struct WindowSettings: Codable, Equatable, Sendable {
         isVisible: Bool = true,
         x: Double? = nil,
         y: Double? = nil,
-        width: Double = 980,
-        height: Double = 620
+        width: Double = 900,
+        height: Double = 600
     ) {
         self.isAlwaysOnTop = isAlwaysOnTop
         self.isVisible = isVisible
         self.x = x
         self.y = y
-        self.width = max(980, width)
-        self.height = max(620, height)
+        self.width = max(900, width)
+        self.height = max(600, height)
     }
 }
 

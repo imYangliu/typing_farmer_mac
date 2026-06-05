@@ -55,10 +55,17 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
             defer: false
         )
         window.title = "指尖农场"
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.level = settings.isAlwaysOnTop ? .floating : .normal
-        window.minSize = NSSize(width: 980, height: 620)
+        window.minSize = NSSize(width: 900, height: 600)
+        window.standardWindowButton(.closeButton)?.isHidden = true
+        window.standardWindowButton(.miniaturizeButton)?.isHidden = true
+        window.standardWindowButton(.zoomButton)?.isHidden = true
         window.contentViewController = NSHostingController(rootView: FarmGameWindowView(model: model))
 
         super.init(window: window)
@@ -67,6 +74,12 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
             self,
             selector: #selector(applyWindowLevel),
             name: .typingFarmerAlwaysOnTopChanged,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(hideGameWindow),
+            name: .typingFarmerHideWindow,
             object: nil
         )
         if settings.x == nil || settings.y == nil {
@@ -104,6 +117,12 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         window?.level = model.state.windowSettings.isAlwaysOnTop ? .floating : .normal
     }
 
+    @objc private func hideGameWindow() {
+        saveWindowFrame()
+        window?.orderOut(nil)
+        model.setWindowVisible(false)
+    }
+
     func windowDidMove(_ notification: Notification) {
         saveWindowFrame()
     }
@@ -134,6 +153,18 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         let visibleFrames = NSScreen.screens.map(\.visibleFrame)
+        if let currentScreen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(window.frame) }) ?? NSScreen.main {
+            let visibleFrame = currentScreen.visibleFrame.insetBy(dx: 18, dy: 18)
+            var frame = window.frame
+            frame.size.width = min(frame.width, visibleFrame.width)
+            frame.size.height = min(frame.height, visibleFrame.height)
+            frame.origin.x = min(max(frame.origin.x, visibleFrame.minX), visibleFrame.maxX - frame.width)
+            frame.origin.y = min(max(frame.origin.y, visibleFrame.minY), visibleFrame.maxY - frame.height)
+            if frame != window.frame {
+                window.setFrame(frame, display: false)
+                saveWindowFrame()
+            }
+        }
         let intersectsVisibleScreen = visibleFrames.contains { screenFrame in
             window.frame.intersection(screenFrame).width >= 120
                 && window.frame.intersection(screenFrame).height >= 120
