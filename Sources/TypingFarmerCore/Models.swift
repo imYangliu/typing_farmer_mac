@@ -61,6 +61,67 @@ public extension CropDefinition {
     ]
 }
 
+public enum PetSpecies: String, Codable, Equatable, Sendable {
+    case dog
+    case cat
+
+    public var displayName: String {
+        switch self {
+        case .dog:
+            return "小狗"
+        case .cat:
+            return "小猫"
+        }
+    }
+}
+
+public struct PetDefinition: Codable, Equatable, Identifiable, Sendable {
+    public var id: String
+    public var species: PetSpecies
+    public var displayName: String
+    public var adoptionPrice: Int
+    public var assetPrefix: String
+
+    public init(
+        id: String,
+        species: PetSpecies,
+        displayName: String,
+        adoptionPrice: Int,
+        assetPrefix: String
+    ) {
+        self.id = id
+        self.species = species
+        self.displayName = displayName
+        self.adoptionPrice = max(0, adoptionPrice)
+        self.assetPrefix = assetPrefix
+    }
+}
+
+public extension PetDefinition {
+    static let defaults: [PetDefinition] = [
+        PetDefinition(id: "dog", species: .dog, displayName: "小狗", adoptionPrice: 120, assetPrefix: "pet_dog"),
+        PetDefinition(id: "cat", species: .cat, displayName: "小猫", adoptionPrice: 140, assetPrefix: "pet_cat")
+    ]
+}
+
+public struct PetState: Codable, Equatable, Identifiable, Sendable {
+    public var id: UUID
+    public var definitionID: String
+    public var adoptedAt: Date
+
+    public init(id: UUID = UUID(), definitionID: String, adoptedAt: Date = Date()) {
+        self.id = id
+        self.definitionID = definitionID
+        self.adoptedAt = adoptedAt
+    }
+}
+
+public extension PetState {
+    static func defaultDog(adoptedAt: Date = Date(timeIntervalSince1970: 0)) -> PetState {
+        PetState(definitionID: "dog", adoptedAt: adoptedAt)
+    }
+}
+
 public struct PlotState: Codable, Equatable, Identifiable, Sendable {
     public var id: UUID
     public var cropID: String
@@ -291,13 +352,14 @@ public struct PomodoroSettings: Codable, Equatable, Sendable {
 }
 
 public struct GameState: Codable, Equatable, Sendable {
-    public static let currentVersion = 2
+    public static let currentVersion = 3
 
     public var version: Int
     public var coins: Int
     public var unlockedCropIDs: Set<String>
     public var keyPlots: [KeyPlotState]
     public var selectedCropID: String
+    public var adoptedPets: [PetState]
     public var tasks: [FarmTask]
     public var dailyStats: [String: DailyStats]
     public var pomodoroSettings: PomodoroSettings
@@ -308,6 +370,7 @@ public struct GameState: Codable, Equatable, Sendable {
         unlockedCropIDs: Set<String> = ["wheat"],
         keyPlots: [KeyPlotState] = KeyboardLayout.defaultKeyPlots(),
         selectedCropID: String = "wheat",
+        adoptedPets: [PetState] = [PetState.defaultDog()],
         tasks: [FarmTask] = [],
         dailyStats: [String: DailyStats] = [:],
         pomodoroSettings: PomodoroSettings = PomodoroSettings()
@@ -317,6 +380,7 @@ public struct GameState: Codable, Equatable, Sendable {
         self.unlockedCropIDs = unlockedCropIDs.isEmpty ? ["wheat"] : unlockedCropIDs
         self.keyPlots = GameState.normalizedKeyPlots(keyPlots)
         self.selectedCropID = self.unlockedCropIDs.contains(selectedCropID) ? selectedCropID : "wheat"
+        self.adoptedPets = adoptedPets.isEmpty ? [PetState.defaultDog()] : adoptedPets
         self.tasks = tasks
         self.dailyStats = dailyStats
         self.pomodoroSettings = pomodoroSettings
@@ -327,6 +391,8 @@ public struct GameState: Codable, Equatable, Sendable {
     }
 
     public static func normalizedKeyPlots(_ plots: [KeyPlotState]) -> [KeyPlotState] {
+        // Persisted plots are keyed by hardware key code so layout changes can
+        // rebuild labels and widths without losing per-key crop progress.
         let existing = Dictionary(uniqueKeysWithValues: plots.map { ($0.keyCode, $0) })
         return KeyboardLayout.allKeys.map { definition in
             if var plot = existing[definition.keyCode] {
@@ -350,6 +416,7 @@ public struct GameState: Codable, Equatable, Sendable {
         case unlockedCropIDs
         case keyPlots
         case selectedCropID
+        case adoptedPets
         case plots
         case tasks
         case dailyStats
@@ -362,11 +429,13 @@ public struct GameState: Codable, Equatable, Sendable {
         let decodedUnlocked = try container.decodeIfPresent(Set<String>.self, forKey: .unlockedCropIDs) ?? ["wheat"]
         let decodedSelected = try container.decodeIfPresent(String.self, forKey: .selectedCropID) ?? "wheat"
         let decodedKeyPlots = try container.decodeIfPresent([KeyPlotState].self, forKey: .keyPlots)
+        let decodedPets = try container.decodeIfPresent([PetState].self, forKey: .adoptedPets)
 
         version = GameState.currentVersion
         coins = max(0, try container.decodeIfPresent(Int.self, forKey: .coins) ?? 0)
         unlockedCropIDs = decodedUnlocked.isEmpty ? ["wheat"] : decodedUnlocked
         selectedCropID = unlockedCropIDs.contains(decodedSelected) ? decodedSelected : "wheat"
+        adoptedPets = decodedPets?.isEmpty == false ? decodedPets! : [PetState.defaultDog()]
         tasks = try container.decodeIfPresent([FarmTask].self, forKey: .tasks) ?? []
         dailyStats = try container.decodeIfPresent([String: DailyStats].self, forKey: .dailyStats) ?? [:]
         pomodoroSettings = try container.decodeIfPresent(PomodoroSettings.self, forKey: .pomodoroSettings) ?? PomodoroSettings()
@@ -385,6 +454,7 @@ public struct GameState: Codable, Equatable, Sendable {
         try container.encode(unlockedCropIDs, forKey: .unlockedCropIDs)
         try container.encode(keyPlots, forKey: .keyPlots)
         try container.encode(selectedCropID, forKey: .selectedCropID)
+        try container.encode(adoptedPets, forKey: .adoptedPets)
         try container.encode(tasks, forKey: .tasks)
         try container.encode(dailyStats, forKey: .dailyStats)
         try container.encode(pomodoroSettings, forKey: .pomodoroSettings)

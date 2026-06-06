@@ -25,17 +25,11 @@ struct FarmGameWindowView: View {
             VStack(spacing: 12) {
                 GameHUDView(model: model)
 
-                HStack(alignment: .top, spacing: 14) {
-                    VStack(spacing: 12) {
-                        KeyboardFarmView(model: model)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        CropDockView(model: model)
-                            .frame(height: 90)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                    SidePanelView(model: model)
-                        .frame(width: 278)
+                VStack(spacing: 12) {
+                    KeyboardFarmView(model: model)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    CropDockView(model: model)
+                        .frame(height: 90)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -44,6 +38,22 @@ struct FarmGameWindowView: View {
             .padding(.bottom, 16)
         }
         .frame(minWidth: 1040, minHeight: 680)
+    }
+}
+
+struct FarmControlPanelView: View {
+    @ObservedObject var model: AppViewModel
+
+    var body: some View {
+        ZStack {
+            ArtImage(name: "farm_background", contentMode: .fill)
+                .overlay(Color(red: 0.42, green: 0.31, blue: 0.10).opacity(0.42))
+                .ignoresSafeArea()
+
+            SidePanelView(model: model)
+                .padding(12)
+        }
+        .frame(minWidth: 320, minHeight: 560)
     }
 }
 
@@ -73,6 +83,10 @@ private struct GameHUDView: View {
             HUDStatPill(title: "专注", value: "\(model.todayStats.focusSessions)")
             PermissionPill(status: model.permissionStatus)
             CoinPill(value: model.state.coins)
+
+            GameIconButton(title: "打开农场面板", systemName: "slider.horizontal.3") {
+                NotificationCenter.default.post(name: .typingFarmerShowControlPanel, object: nil)
+            }
 
             GameIconButton(title: model.windowSettings.isAlwaysOnTop ? "取消置顶" : "窗口置顶", systemName: model.windowSettings.isAlwaysOnTop ? "pin.fill" : "pin") {
                 model.setAlwaysOnTop(!model.windowSettings.isAlwaysOnTop)
@@ -249,10 +263,18 @@ private struct KeyboardFarmView: View {
 
                 FarmSpriteLayer(
                     plots: spritePlots,
-                    harvestEvent: model.harvestAnimationEvent
+                    pets: spritePets,
+                    harvestEvents: model.harvestAnimationEvents,
+                    onPetCollect: { petID, keyID in
+                        model.completePetHarvest(petID: petID, keyID: keyID)
+                    }
                 )
                 .frame(width: contentWidth, height: contentHeight)
                 .allowsHitTesting(false)
+
+                PetLanePreviewView(pets: spritePets)
+                    .frame(width: contentWidth, height: contentHeight, alignment: .bottomLeading)
+                    .allowsHitTesting(false)
             }
             .frame(width: contentWidth, height: contentHeight)
             .padding(contentPadding)
@@ -261,6 +283,19 @@ private struct KeyboardFarmView: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .frame(minHeight: 390)
+    }
+
+    private var spritePets: [FarmSpritePet] {
+        model.state.adoptedPets.compactMap { pet in
+            guard let definition = model.petDefinition(for: pet) else {
+                return nil
+            }
+            return FarmSpritePet(
+                id: pet.id,
+                species: definition.species,
+                assetPrefix: definition.assetPrefix
+            )
+        }
     }
 
     private func rowIndent(for index: Int, unitWidth: CGFloat) -> CGFloat {
@@ -427,7 +462,7 @@ private struct KeyFarmTile: View {
                         if isMature {
                             HStack {
                                 Spacer(minLength: 0)
-                                HarvestValueBadge(value: crop?.sellPrice ?? 0)
+                                MatureCoinIcon()
                             }
                         }
 
@@ -438,11 +473,11 @@ private struct KeyFarmTile: View {
                     .padding(.bottom, max(7, tileSize.height * 0.12))
 
                     if isMature || wasRecentlyHit {
-                        ArtImage(name: soilAssetName, contentMode: .fit)
-                            .frame(width: visualSize.width, height: visualSize.height)
-                            .opacity(isMature ? 0.34 : 0.24)
-                            .brightness(isMature ? 0.08 : 0.04)
-                            .shadow(color: tileGlowColor, radius: 9)
+                        RoundedRectangle(cornerRadius: 11)
+                            .stroke(tileStrokeColor, lineWidth: tileStrokeWidth)
+                            .frame(width: visualSize.width * 0.93, height: visualSize.height * 0.72)
+                            .offset(y: visualSize.height * 0.03)
+                            .shadow(color: tileGlowColor, radius: isMature ? 12 : 8)
                             .allowsHitTesting(false)
                     }
                 }
@@ -581,24 +616,37 @@ private struct KeyFarmTile: View {
     }
 }
 
-private struct HarvestValueBadge: View {
-    var value: Int
+private struct PetLanePreviewView: View {
+    var pets: [FarmSpritePet]
 
     var body: some View {
-        HStack(spacing: 5) {
-            ArtImage(name: "coin", contentMode: .fit)
-                .frame(width: 18, height: 18)
-            Text("+\(value)")
-                .font(.system(size: 14, weight: .heavy, design: .rounded).monospacedDigit())
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
+        HStack(alignment: .bottom, spacing: 10) {
+            ForEach(Array(pets.prefix(8).enumerated()), id: \.element.id) { index, pet in
+                ArtImage(name: "\(pet.assetPrefix)_idle", contentMode: .fit)
+                    .frame(width: petSize(for: index), height: petSize(for: index))
+                    .offset(y: CGFloat(index % 3) * -3)
+                    .shadow(color: .black.opacity(0.20), radius: 3, y: 2)
+            }
         }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Capsule().fill(Color(red: 0.55, green: 0.31, blue: 0.04).opacity(0.94)))
-        .overlay(Capsule().stroke(.white.opacity(0.28), lineWidth: 1))
-        .shadow(color: .black.opacity(0.32), radius: 4, y: 2)
+        .padding(.leading, 42)
+        .padding(.bottom, 0)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+    }
+
+    private func petSize(for index: Int) -> CGFloat {
+        max(44, 58 - CGFloat(min(index, 4)) * 2.5)
+    }
+}
+
+private struct MatureCoinIcon: View {
+    var body: some View {
+        ArtImage(name: "coin", contentMode: .fit)
+            .frame(width: 27, height: 27)
+            .padding(5)
+            .background(Circle().fill(Color(red: 0.48, green: 0.27, blue: 0.03).opacity(0.72)))
+            .overlay(Circle().stroke(Color(red: 1.0, green: 0.86, blue: 0.28).opacity(0.82), lineWidth: 1.5))
+            .shadow(color: Color(red: 1.0, green: 0.75, blue: 0.16).opacity(0.62), radius: 8)
+            .shadow(color: .black.opacity(0.30), radius: 4, y: 2)
     }
 }
 
@@ -767,6 +815,7 @@ private struct SidePanelView: View {
             VStack(spacing: 8) {
                 StatsPanel(stats: model.todayStats)
                 ShopPanel(model: model)
+                PetPanel(model: model)
                 FocusPanel(model: model)
                 SettingsPanel(model: model)
             }
@@ -932,6 +981,112 @@ private struct CropOrderRow: View {
             RoundedRectangle(cornerRadius: 7)
                 .stroke(isSelected ? Color(red: 0.98, green: 0.72, blue: 0.20).opacity(0.75) : .white.opacity(0.12), lineWidth: 1)
         )
+    }
+}
+
+private struct PetPanel: View {
+    @ObservedObject var model: AppViewModel
+
+    var body: some View {
+        GamePanel(title: "宠物屋") {
+            VStack(spacing: 8) {
+                HStack {
+                    Text("已领养 \(model.state.adoptedPets.count) 只")
+                        .font(.caption.weight(.heavy))
+                    Spacer(minLength: 0)
+                    Text("自动收获")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.secondary)
+                }
+
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 7) {
+                        ForEach(Array(model.state.adoptedPets.enumerated()), id: \.element.id) { index, pet in
+                            if let definition = model.petDefinition(for: pet) {
+                                AdoptedPetBadge(definition: definition, index: index)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 1)
+                }
+                .frame(height: 58)
+
+                ForEach(model.petDefinitions) { definition in
+                    PetAdoptionRow(
+                        definition: definition,
+                        ownedCount: model.state.adoptedPets.filter { $0.definitionID == definition.id }.count,
+                        canAdopt: model.state.coins >= definition.adoptionPrice,
+                        onAdopt: { model.adoptPet(definitionID: definition.id) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private struct AdoptedPetBadge: View {
+    var definition: PetDefinition
+    var index: Int
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ArtImage(name: "\(definition.assetPrefix)_idle", contentMode: .fit)
+                .frame(width: 42, height: 42)
+            Text("\(definition.species.displayName) \(index + 1)")
+                .font(.caption2.weight(.heavy))
+                .lineLimit(1)
+                .minimumScaleFactor(0.65)
+        }
+        .frame(width: 68, height: 56)
+        .background(Color.white.opacity(0.30))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.16), lineWidth: 1))
+    }
+}
+
+private struct PetAdoptionRow: View {
+    var definition: PetDefinition
+    var ownedCount: Int
+    var canAdopt: Bool
+    var onAdopt: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ArtImage(name: "\(definition.assetPrefix)_idle", contentMode: .fit)
+                .frame(width: 38, height: 38)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(definition.displayName)
+                    .font(.subheadline.weight(.heavy))
+                    .lineLimit(1)
+                Text("已拥有 \(ownedCount)")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                onAdopt()
+            } label: {
+                HStack(spacing: 3) {
+                    ArtImage(name: "coin", contentMode: .fit)
+                        .frame(width: 14, height: 14)
+                    Text("\(definition.adoptionPrice)")
+                }
+                .font(.caption.weight(.heavy).monospacedDigit())
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+            }
+            .buttonStyle(GameSmallButtonStyle(isProminent: canAdopt))
+            .disabled(!canAdopt)
+            .help("领养\(definition.displayName)")
+        }
+        .padding(7)
+        .background(Color.white.opacity(0.28))
+        .clipShape(RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(.white.opacity(0.12), lineWidth: 1))
     }
 }
 

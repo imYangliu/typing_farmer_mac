@@ -3,12 +3,20 @@ import Foundation
 public struct FarmEngine {
     public private(set) var state: GameState
     public let cropDefinitions: [CropDefinition]
+    public let petDefinitions: [PetDefinition]
     private let cropsByID: [String: CropDefinition]
+    private let petsByID: [String: PetDefinition]
 
-    public init(state: GameState = .defaultState(), cropDefinitions: [CropDefinition] = CropDefinition.defaults) {
+    public init(
+        state: GameState = .defaultState(),
+        cropDefinitions: [CropDefinition] = CropDefinition.defaults,
+        petDefinitions: [PetDefinition] = PetDefinition.defaults
+    ) {
         self.state = state
         self.cropDefinitions = cropDefinitions
+        self.petDefinitions = petDefinitions
         self.cropsByID = Dictionary(uniqueKeysWithValues: cropDefinitions.map { ($0.id, $0) })
+        self.petsByID = Dictionary(uniqueKeysWithValues: petDefinitions.map { ($0.id, $0) })
     }
 
     public mutating func apply(_ event: InputEvent, calendar: Calendar = .current) {
@@ -51,19 +59,25 @@ public struct FarmEngine {
 
     @discardableResult
     public mutating func autoHarvestMaturePlot() -> HarvestResult? {
-        guard let index = state.keyPlots.firstIndex(where: { plot in
+        guard let result = firstMatureHarvestCandidate(),
+              harvest(keyID: result.keyID) != nil else {
+            return nil
+        }
+
+        return result
+    }
+
+    public func firstMatureHarvestCandidate(excluding excludedKeyIDs: Set<String> = []) -> HarvestResult? {
+        guard let plot = state.keyPlots.first(where: { plot in
+            guard !excludedKeyIDs.contains(plot.keyID) else {
+                return false
+            }
             guard state.unlockedCropIDs.contains(plot.cropID),
                   let crop = cropsByID[plot.cropID] else {
                 return false
             }
             return plot.progress >= crop.growRequirement
-        }) else {
-            return nil
-        }
-
-        let plot = state.keyPlots[index]
-        guard let crop = cropsByID[plot.cropID],
-              let coins = harvest(keyID: plot.keyID) else {
+        }), let crop = cropsByID[plot.cropID] else {
             return nil
         }
 
@@ -71,8 +85,20 @@ public struct FarmEngine {
             keyID: plot.keyID,
             keyCode: plot.keyCode,
             cropID: crop.id,
-            coins: coins
+            coins: crop.sellPrice
         )
+    }
+
+    @discardableResult
+    public mutating func adoptPet(definitionID: String, adoptedAt: Date = Date()) -> Bool {
+        guard let pet = petsByID[definitionID],
+              state.coins >= pet.adoptionPrice else {
+            return false
+        }
+
+        state.coins -= pet.adoptionPrice
+        state.adoptedPets.append(PetState(definitionID: definitionID, adoptedAt: adoptedAt))
+        return true
     }
 
     @discardableResult

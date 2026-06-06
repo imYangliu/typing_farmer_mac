@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import SwiftUI
 import TypingFarmerCore
 import TypingFarmerMacSupport
@@ -6,6 +7,7 @@ import TypingFarmerMacSupport
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var windowController: FarmWindowController?
+    private var controlPanelController: FarmControlPanelController?
     private var viewModel: AppViewModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -15,6 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let controller = FarmWindowController(model: model)
         windowController = controller
+        controlPanelController = FarmControlPanelController(model: model)
 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem = item
@@ -36,6 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 final class FarmWindowController: NSWindowController, NSWindowDelegate {
     private let model: AppViewModel
+    private let backgroundMusicPlayer = BackgroundMusicPlayer(resourceName: "bgm", fileExtension: "mp3")
 
     init(model: AppViewModel) {
         self.model = model
@@ -99,6 +103,7 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         if window.isVisible, NSApp.isActive, window.isKeyWindow {
             window.orderOut(nil)
             model.setWindowVisible(false)
+            backgroundMusicPlayer.pause()
         } else {
             showWindow(nil)
         }
@@ -112,6 +117,7 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         window?.orderFrontRegardless()
         window?.makeKeyAndOrderFront(sender)
         model.setWindowVisible(true)
+        backgroundMusicPlayer.play()
     }
 
     @objc private func applyWindowLevel() {
@@ -122,6 +128,7 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         saveWindowFrame()
         window?.orderOut(nil)
         model.setWindowVisible(false)
+        backgroundMusicPlayer.pause()
     }
 
     func windowDidMove(_ notification: Notification) {
@@ -135,6 +142,18 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         saveWindowFrame()
         model.setWindowVisible(false)
+        backgroundMusicPlayer.pause()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard window?.isVisible == true else {
+            return
+        }
+        backgroundMusicPlayer.play()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        backgroundMusicPlayer.pause()
     }
 
     private func saveWindowFrame() {
@@ -177,6 +196,61 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
     }
 }
 
+final class FarmControlPanelController: NSWindowController {
+    private let model: AppViewModel
+
+    init(model: AppViewModel) {
+        self.model = model
+
+        let window = FarmPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 360, height: 640),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "农场面板"
+        window.titlebarAppearsTransparent = true
+        window.backgroundColor = .clear
+        window.isReleasedWhenClosed = false
+        window.level = model.windowSettings.isAlwaysOnTop ? .floating : .normal
+        window.minSize = NSSize(width: 320, height: 560)
+        window.contentViewController = NSHostingController(rootView: FarmControlPanelView(model: model))
+
+        super.init(window: window)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(showPanel),
+            name: .typingFarmerShowControlPanel,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applyWindowLevel),
+            name: .typingFarmerAlwaysOnTopChanged,
+            object: nil
+        )
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func showPanel() {
+        if window?.isVisible != true {
+            window?.center()
+        }
+        applyWindowLevel()
+        showWindow(nil)
+        window?.orderFrontRegardless()
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func applyWindowLevel() {
+        window?.level = model.windowSettings.isAlwaysOnTop ? .floating : .normal
+    }
+}
+
 final class FarmPanel: NSPanel {
     override var canBecomeKey: Bool {
         true
@@ -184,5 +258,79 @@ final class FarmPanel: NSPanel {
 
     override var canBecomeMain: Bool {
         true
+    }
+}
+
+final class BackgroundMusicPlayer {
+    private static let fadeDuration: TimeInterval = 1.5
+    private static let playbackVolume: Float = 0.35
+
+    private let resourceName: String
+    private let fileExtension: String
+    private var player: AVAudioPlayer?
+    private var didAttemptLoad = false
+    private var pendingPause: DispatchWorkItem?
+
+    init(resourceName: String, fileExtension: String) {
+        self.resourceName = resourceName
+        self.fileExtension = fileExtension
+    }
+
+    func play() {
+        loadPlayerIfNeeded()
+        pendingPause?.cancel()
+        pendingPause = nil
+
+        guard let player else {
+            return
+        }
+
+        if !player.isPlaying {
+            player.volume = 0
+            player.play()
+        }
+        player.setVolume(Self.playbackVolume, fadeDuration: Self.fadeDuration)
+    }
+
+    func pause() {
+        pendingPause?.cancel()
+
+        guard let player, player.isPlaying else {
+            return
+        }
+
+        player.setVolume(0, fadeDuration: Self.fadeDuration)
+        let pauseWork = DispatchWorkItem { [weak self, weak player] in
+            guard let self, let player, self.pendingPause?.isCancelled == false else {
+                return
+            }
+            player.pause()
+            player.volume = Self.playbackVolume
+            self.pendingPause = nil
+        }
+        pendingPause = pauseWork
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.fadeDuration, execute: pauseWork)
+    }
+
+    private func loadPlayerIfNeeded() {
+        guard !didAttemptLoad else {
+            return
+        }
+        didAttemptLoad = true
+
+        guard let url = Bundle.module.url(forResource: resourceName, withExtension: fileExtension) else {
+            NSLog("Typing Farmer BGM resource not found: \(resourceName).\(fileExtension)")
+            return
+        }
+
+        do {
+            let audioPlayer = try AVAudioPlayer(contentsOf: url)
+            audioPlayer.numberOfLoops = -1
+            audioPlayer.volume = 0.35
+            audioPlayer.prepareToPlay()
+            player = audioPlayer
+        } catch {
+            NSLog("Typing Farmer failed to load BGM: \(error)")
+        }
     }
 }

@@ -1,5 +1,6 @@
 import SpriteKit
 import SwiftUI
+import TypingFarmerCore
 
 struct FarmSpritePlot: Equatable, Identifiable {
     let keyID: String
@@ -13,9 +14,17 @@ struct FarmSpritePlot: Equatable, Identifiable {
     }
 }
 
+struct FarmSpritePet: Equatable, Identifiable {
+    let id: UUID
+    let species: PetSpecies
+    let assetPrefix: String
+}
+
 struct FarmSpriteLayer: NSViewRepresentable {
     var plots: [FarmSpritePlot]
-    var harvestEvent: HarvestAnimationEvent?
+    var pets: [FarmSpritePet]
+    var harvestEvents: [HarvestAnimationEvent]
+    var onPetCollect: (UUID, String) -> Bool = { _, _ in true }
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -35,7 +44,8 @@ struct FarmSpriteLayer: NSViewRepresentable {
             scene.size = view.bounds.size
             scene.layoutField()
         }
-        scene.updateFarm(plots: plots, harvestEvent: harvestEvent)
+        scene.onPetCollect = onPetCollect
+        scene.updateFarm(plots: plots, pets: pets, harvestEvents: harvestEvents)
     }
 
     final class Coordinator {
@@ -48,6 +58,7 @@ fileprivate final class FarmSpriteScene: SKScene {
     private let ambientNode = SKNode()
     private let highlightNode = SKNode()
     private let particleNode = SKNode()
+    private let petLayerNode = SKNode()
     private let dogNode = SKNode()
     private var dogSpriteNode: SKSpriteNode?
     private var dogIdleTexture: SKTexture?
@@ -58,8 +69,11 @@ fileprivate final class FarmSpriteScene: SKScene {
     private var lastMatureCount = 0
     private var lastRecentHitCount = 0
     private var lastPlotSignature = ""
-    private var lastHarvestEventID: UUID?
+    private var seenHarvestEventIDs: Set<UUID> = []
     private var currentPlots: [FarmSpritePlot] = []
+    private var currentPets: [FarmSpritePet] = []
+    private var petRenderStates: [UUID: PetRenderState] = [:]
+    var onPetCollect: (UUID, String) -> Bool = { _, _ in true }
 
     override init(size: CGSize) {
         super.init(size: size)
@@ -69,8 +83,7 @@ fileprivate final class FarmSpriteScene: SKScene {
         addChild(ambientNode)
         addChild(highlightNode)
         addChild(particleNode)
-        addChild(dogNode)
-        buildDog()
+        addChild(petLayerNode)
     }
 
     required init?(coder aDecoder: NSCoder) {
@@ -88,12 +101,14 @@ fileprivate final class FarmSpriteScene: SKScene {
             return
         }
 
-        layoutDogIfNeeded()
+        layoutPets()
         addAmbientLeaves()
     }
 
-    func updateFarm(plots: [FarmSpritePlot], harvestEvent: HarvestAnimationEvent?) {
+    func updateFarm(plots: [FarmSpritePlot], pets: [FarmSpritePet], harvestEvents: [HarvestAnimationEvent]) {
         currentPlots = plots
+        currentPets = pets
+        syncPetNodes()
         rebuildHighlightsIfNeeded(for: plots)
 
         let matureCount = plots.filter(\.isMature).count
@@ -108,11 +123,13 @@ fileprivate final class FarmSpriteScene: SKScene {
         lastMatureCount = matureCount
         lastRecentHitCount = recentHitCount
 
-        guard let harvestEvent, harvestEvent.id != lastHarvestEventID else {
-            return
+        for event in harvestEvents where !seenHarvestEventIDs.contains(event.id) {
+            seenHarvestEventIDs.insert(event.id)
+            animateHarvest(event: event)
         }
-        lastHarvestEventID = harvestEvent.id
-        animateHarvest(event: harvestEvent)
+        if seenHarvestEventIDs.count > 48 {
+            seenHarvestEventIDs = Set(harvestEvents.suffix(24).map(\.id))
+        }
     }
 
     private func emitSparkles(count: Int, color: NSColor) {
@@ -148,6 +165,8 @@ fileprivate final class FarmSpriteScene: SKScene {
     }
 
     private func rebuildHighlightsIfNeeded(for plots: [FarmSpritePlot]) {
+        // SwiftUI updates this representable often. A compact signature avoids
+        // rebuilding pulsing highlight nodes unless the visible plot state moved.
         let signature = plots.map { plot in
             "\(plot.keyID):\(Int(plot.rect.minX)):\(Int(plot.rect.minY)):\(Int(plot.rect.width)):\(Int(plot.rect.height)):\(plot.isMature):\(plot.wasRecentlyHit):\(plot.soilStage)"
         }.joined(separator: "|")
@@ -157,24 +176,6 @@ fileprivate final class FarmSpriteScene: SKScene {
 
         lastPlotSignature = signature
         highlightNode.removeAllChildren()
-
-        for plot in plots where plot.isMature || plot.wasRecentlyHit {
-            let rect = sceneRect(from: plot.rect).insetBy(dx: -2, dy: -2)
-            let glow = SKShapeNode(rect: rect, cornerRadius: 9)
-            glow.fillColor = .clear
-            glow.strokeColor = plot.isMature
-                ? NSColor(calibratedRed: 1.0, green: 0.78, blue: 0.20, alpha: 0.36)
-                : NSColor(calibratedRed: 0.58, green: 1.0, blue: 0.36, alpha: 0.28)
-            glow.lineWidth = plot.isMature ? 2 : 1.5
-            highlightNode.addChild(glow)
-
-            if plot.isMature {
-                glow.run(.repeatForever(.sequence([
-                    .fadeAlpha(to: 0.38, duration: 1.1),
-                    .fadeAlpha(to: 0.16, duration: 1.1)
-                ])))
-            }
-        }
     }
 
     private func animateHarvest(event: HarvestAnimationEvent) {
@@ -185,36 +186,48 @@ fileprivate final class FarmSpriteScene: SKScene {
         let plotRect = currentPlots.first { $0.keyID == event.keyID }?.rect
         let target = plotRect.map { scenePoint(from: CGPoint(x: $0.midX, y: $0.midY)) }
             ?? CGPoint(x: size.width * 0.5, y: size.height * 0.55)
-        let dogTarget = dogHarvestPosition(near: target)
 
-        if event.source == .petDog {
-            dogNode.removeAllActions()
-            dogNode.xScale = dogTarget.x < dogNode.position.x ? -1 : 1
-            let move = SKAction.move(to: dogTarget, duration: min(1.6, max(0.55, dogNode.position.distance(to: dogTarget) / 260)))
+        switch event.source {
+        case .pet(let source):
+            guard let renderState = petRenderStates[source.petID] else {
+                return
+            }
+            let petIndex = currentPets.firstIndex { $0.id == source.petID } ?? 0
+            let petTarget = petHarvestPosition(near: target, index: petIndex)
+            renderState.node.removeAllActions()
+            renderState.node.xScale = petTarget.x < renderState.node.position.x ? -renderState.scale : renderState.scale
+            let move = SKAction.move(to: petTarget, duration: min(1.6, max(0.55, renderState.node.position.distance(to: petTarget) / 260)))
             move.timingMode = .easeInEaseOut
-            dogNode.run(.sequence([
-                .run { [weak self] in self?.startDogRunAnimation() },
+            renderState.node.run(.sequence([
+                .run { [weak self, weak renderState] in
+                    guard let renderState else { return }
+                    self?.startRunAnimation(for: renderState)
+                },
                 move,
-                .run { [weak self] in
-                    guard let self else { return }
-                    self.setDogTexture(self.dogCollectTexture)
+                .run { [weak self, weak renderState] in
+                    guard let self, let renderState else { return }
+                    self.setPetTexture(renderState.collectTexture, for: renderState)
                 },
                 .wait(forDuration: 0.32),
                 .run { [weak self] in
-                    self?.emitCoinFlight(from: target, coins: event.coins)
-                    self?.emitSparkles(around: target, color: NSColor(calibratedRed: 1.0, green: 0.80, blue: 0.18, alpha: 0.9))
+                    guard let self, self.onPetCollect(source.petID, event.keyID) else {
+                        return
+                    }
+                    self.emitCoinFlight(from: target, coins: event.coins)
+                    self.emitSparkles(around: target, color: NSColor(calibratedRed: 1.0, green: 0.80, blue: 0.18, alpha: 0.9))
                 },
                 .wait(forDuration: 0.32),
-                .run { [weak self] in
-                    guard let self else { return }
-                    self.setDogTexture(self.dogProneTexture)
+                .run { [weak self, weak renderState] in
+                    guard let self, let renderState else { return }
+                    self.setRandomRestPose(for: renderState)
                 },
                 .wait(forDuration: 0.22),
-                .run { [weak self] in
-                    self?.resumeDogPatrol()
+                .run { [weak self, weak renderState] in
+                    guard let self, let renderState else { return }
+                    self.resumePetPatrol(for: renderState, index: petIndex)
                 }
             ]))
-        } else {
+        case .player:
             emitCoinFlight(from: target, coins: event.coins)
             emitSparkles(around: target, color: NSColor(calibratedRed: 1.0, green: 0.80, blue: 0.18, alpha: 0.9))
         }
@@ -266,6 +279,197 @@ fileprivate final class FarmSpriteScene: SKScene {
                 .removeFromParent()
             ]))
         }
+    }
+
+    private func syncPetNodes() {
+        let petIDs = Set(currentPets.map(\.id))
+        for (id, renderState) in petRenderStates where !petIDs.contains(id) {
+            renderState.node.removeFromParent()
+            petRenderStates[id] = nil
+        }
+
+        for (index, pet) in currentPets.enumerated() {
+            if let renderState = petRenderStates[pet.id] {
+                renderState.scale = petScale(for: index)
+                renderState.node.zPosition = 12 + CGFloat(index) * 0.2
+                renderState.updateSpriteSize(petSpriteSize(for: index))
+                if renderState.node.parent == nil {
+                    petLayerNode.addChild(renderState.node)
+                }
+                if renderState.node.position == .zero, size.width > 1, size.height > 1 {
+                    renderState.node.position = petPatrolPoint(for: index, isRightSide: false)
+                    resumePetPatrol(for: renderState, index: index)
+                }
+            } else {
+                let renderState = makePetRenderState(for: pet, index: index)
+                petRenderStates[pet.id] = renderState
+                petLayerNode.addChild(renderState.node)
+                if size.width > 1, size.height > 1 {
+                    renderState.node.position = petPatrolPoint(for: index, isRightSide: false)
+                    resumePetPatrol(for: renderState, index: index)
+                }
+            }
+        }
+    }
+
+    private func makePetRenderState(for pet: FarmSpritePet, index: Int) -> PetRenderState {
+        let size = petSpriteSize(for: index)
+        let renderState = PetRenderState(
+            id: pet.id,
+            species: pet.species,
+            assetPrefix: pet.assetPrefix,
+            scale: petScale(for: index),
+            spriteSize: size,
+            textureLoader: loadTexture(named:)
+        )
+        renderState.node.zPosition = 12 + CGFloat(index) * 0.2
+        if renderState.spriteNode == nil {
+            buildFallbackPet(in: renderState.node, species: pet.species)
+        }
+        return renderState
+    }
+
+    private func layoutPets() {
+        guard size.width > 1, size.height > 1 else {
+            return
+        }
+        syncPetNodes()
+    }
+
+    private func petLaneY(for index: Int) -> CGFloat {
+        24 + CGFloat(index % 3) * 8
+    }
+
+    private func petScale(for index: Int) -> CGFloat {
+        1 - CGFloat(min(index, 4)) * 0.045
+    }
+
+    private func petSpriteSize(for index: Int) -> CGSize {
+        let scale = petScale(for: index)
+        return CGSize(width: 60 * scale, height: 60 * scale)
+    }
+
+    private func petPatrolPoint(for index: Int, isRightSide: Bool) -> CGPoint {
+        let laneY = petLaneY(for: index)
+        let offset = CGFloat((index % 5) * 24)
+        if isRightSide {
+            return CGPoint(x: max(88, size.width - 72 - offset), y: laneY)
+        }
+        return CGPoint(x: min(max(58 + offset, 42), max(42, size.width - 42)), y: laneY)
+    }
+
+    private func petHarvestPosition(near target: CGPoint, index: Int) -> CGPoint {
+        let preferredY = target.y - 26 - CGFloat(index % 2) * 5
+        let preferredX = target.x + CGFloat((index % 3) - 1) * 14
+        return CGPoint(
+            x: min(max(preferredX, 42), max(42, size.width - 42)),
+            y: min(max(preferredY, 30), max(30, size.height - 42))
+        )
+    }
+
+    private func resumePetPatrol(for renderState: PetRenderState, index: Int) {
+        guard size.width > 1, size.height > 1 else {
+            return
+        }
+        renderState.node.removeAction(forKey: "patrol")
+        let left = petPatrolPoint(for: index, isRightSide: false)
+        let right = petPatrolPoint(for: index, isRightSide: true)
+        let moveRight = SKAction.move(to: right, duration: Double.random(in: 5.5...8.0))
+        moveRight.timingMode = .easeInEaseOut
+        let moveLeft = SKAction.move(to: left, duration: Double.random(in: 5.5...8.0))
+        moveLeft.timingMode = .easeInEaseOut
+        let scale = renderState.scale
+        renderState.node.run(.repeatForever(.sequence([
+            .wait(forDuration: Double(index) * 0.22),
+            .run { [weak self, weak renderState] in
+                guard let renderState else { return }
+                renderState.node.xScale = scale
+                self?.startRunAnimation(for: renderState)
+            },
+            moveRight,
+            .run { [weak self, weak renderState] in
+                guard let renderState else { return }
+                self?.setRandomRestPose(for: renderState)
+            },
+            .wait(forDuration: Double.random(in: 1.1...2.4)),
+            .run { [weak self, weak renderState] in
+                guard let renderState else { return }
+                renderState.node.xScale = -scale
+                self?.startRunAnimation(for: renderState)
+            },
+            moveLeft,
+            .run { [weak self, weak renderState] in
+                guard let renderState else { return }
+                self?.setRandomRestPose(for: renderState)
+            },
+            .wait(forDuration: Double.random(in: 1.2...2.6))
+        ])), withKey: "patrol")
+    }
+
+    private func startRunAnimation(for renderState: PetRenderState) {
+        guard let sprite = renderState.spriteNode, !renderState.runTextures.isEmpty else {
+            resumeFallbackPetMotion(for: renderState)
+            return
+        }
+        sprite.removeAction(forKey: "pose")
+        sprite.run(.repeatForever(.animate(with: renderState.runTextures, timePerFrame: 0.09, resize: false, restore: false)), withKey: "pose")
+    }
+
+    private func setRandomRestPose(for renderState: PetRenderState) {
+        setPetTexture(renderState.restTextures.randomElement() ?? renderState.idleTexture, for: renderState)
+    }
+
+    private func setPetTexture(_ texture: SKTexture?, for renderState: PetRenderState) {
+        guard let sprite = renderState.spriteNode, let texture = texture ?? renderState.idleTexture else {
+            resumeFallbackPetMotion(for: renderState)
+            return
+        }
+        sprite.removeAction(forKey: "pose")
+        sprite.texture = texture
+        sprite.size = renderState.spriteSize
+    }
+
+    private func buildFallbackPet(in node: SKNode, species: PetSpecies) {
+        let body = SKShapeNode(ellipseOf: CGSize(width: 38, height: 20))
+        body.fillColor = species == .cat
+            ? NSColor(calibratedRed: 0.86, green: 0.58, blue: 0.34, alpha: 1)
+            : NSColor(calibratedRed: 0.62, green: 0.40, blue: 0.22, alpha: 1)
+        body.strokeColor = NSColor(calibratedWhite: 0.18, alpha: 0.35)
+        body.lineWidth = 1
+        node.addChild(body)
+
+        let head = SKShapeNode(circleOfRadius: 12)
+        head.fillColor = body.fillColor
+        head.strokeColor = NSColor(calibratedWhite: 0.18, alpha: 0.32)
+        head.position = CGPoint(x: 22, y: 7)
+        node.addChild(head)
+
+        let eye = SKShapeNode(circleOfRadius: 1.8)
+        eye.fillColor = NSColor(calibratedWhite: 0.08, alpha: 1)
+        eye.strokeColor = .clear
+        eye.position = CGPoint(x: 27, y: 9)
+        node.addChild(eye)
+
+        let tailPath = CGMutablePath()
+        tailPath.move(to: CGPoint(x: -20, y: 5))
+        tailPath.addQuadCurve(to: CGPoint(x: -34, y: 14), control: CGPoint(x: -28, y: 14))
+        let tail = SKShapeNode(path: tailPath)
+        tail.strokeColor = body.fillColor
+        tail.lineWidth = species == .cat ? 3 : 4
+        tail.lineCap = .round
+        tail.name = "tail"
+        node.addChild(tail)
+    }
+
+    private func resumeFallbackPetMotion(for renderState: PetRenderState) {
+        guard let tail = renderState.node.childNode(withName: "tail") else {
+            return
+        }
+        tail.removeAllActions()
+        tail.run(.repeatForever(.sequence([
+            .rotate(toAngle: 0.24, duration: 0.18, shortestUnitArc: true),
+            .rotate(toAngle: -0.18, duration: 0.18, shortestUnitArc: true)
+        ])))
     }
 
     private func buildDog() {
@@ -456,6 +660,8 @@ fileprivate final class FarmSpriteScene: SKScene {
     }
 
     private func sceneRect(from rect: CGRect) -> CGRect {
+        // Plot rects come from SwiftUI's top-left coordinate space; SpriteKit's
+        // scene origin is bottom-left, so every overlay target is vertically flipped.
         CGRect(
             x: rect.minX,
             y: size.height - rect.maxY,
@@ -466,6 +672,60 @@ fileprivate final class FarmSpriteScene: SKScene {
 
     private func scenePoint(from point: CGPoint) -> CGPoint {
         CGPoint(x: point.x, y: size.height - point.y)
+    }
+}
+
+fileprivate final class PetRenderState {
+    let id: UUID
+    let species: PetSpecies
+    let assetPrefix: String
+    let node = SKNode()
+    var scale: CGFloat
+    var spriteSize: CGSize
+    var spriteNode: SKSpriteNode?
+    var idleTexture: SKTexture?
+    var runTextures: [SKTexture]
+    var collectTexture: SKTexture?
+    var restTextures: [SKTexture]
+
+    init(
+        id: UUID,
+        species: PetSpecies,
+        assetPrefix: String,
+        scale: CGFloat,
+        spriteSize: CGSize,
+        textureLoader: (String) -> SKTexture?
+    ) {
+        self.id = id
+        self.species = species
+        self.assetPrefix = assetPrefix
+        self.scale = scale
+        self.spriteSize = spriteSize
+        idleTexture = textureLoader("\(assetPrefix)_idle") ?? textureLoader(assetPrefix)
+        runTextures = (1...4).compactMap { textureLoader("\(assetPrefix)_run_\($0)") }
+        collectTexture = textureLoader("\(assetPrefix)_collect")
+        restTextures = [
+            textureLoader("\(assetPrefix)_rest"),
+            textureLoader("\(assetPrefix)_sleep"),
+            textureLoader("\(assetPrefix)_prone")
+        ].compactMap { $0 }
+
+        if let idleTexture {
+            let sprite = SKSpriteNode(texture: idleTexture)
+            sprite.size = spriteSize
+            sprite.position = CGPoint(x: 0, y: 8)
+            sprite.name = "sprite"
+            spriteNode = sprite
+            node.addChild(sprite)
+        }
+        node.xScale = scale
+        node.yScale = scale
+    }
+
+    func updateSpriteSize(_ size: CGSize) {
+        spriteSize = size
+        spriteNode?.size = size
+        node.yScale = scale
     }
 }
 

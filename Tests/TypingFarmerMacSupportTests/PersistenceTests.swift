@@ -20,6 +20,7 @@ private func testMissingFileLoadsDefaultAppState() {
         precondition(state.gameState.coins == 0)
         precondition(state.gameState.unlockedCropIDs == ["wheat"])
         precondition(state.gameState.keyPlots.count == MacKeyboardLayout.allKeys.count)
+        precondition(state.gameState.adoptedPets.map(\.definitionID) == ["dog"])
         precondition(state.windowSettings == WindowSettings())
     } catch {
         preconditionFailure("Missing file should load default app state: \(error)")
@@ -33,6 +34,7 @@ private func testNewEnvelopeRoundTripsGameAndWindowState() {
     gameState.coins = 123
     gameState.tasks = [FarmTask(title: "写日报")]
     gameState.keyPlots[0].progress = 7
+    gameState.adoptedPets.append(PetState(definitionID: "cat", adoptedAt: Date(timeIntervalSince1970: 10)))
     let windowSettings = WindowSettings(isAlwaysOnTop: false, isVisible: false, x: 10, y: 20, width: 1200, height: 720)
 
     do {
@@ -42,6 +44,7 @@ private func testNewEnvelopeRoundTripsGameAndWindowState() {
         precondition(loaded.gameState.coins == 123)
         precondition(loaded.gameState.tasks.map(\.title) == ["写日报"])
         precondition(loaded.gameState.keyPlots[0].progress == 7)
+        precondition(loaded.gameState.adoptedPets.map(\.definitionID) == ["dog", "cat"])
         precondition(loaded.windowSettings == windowSettings)
     } catch {
         preconditionFailure("App envelope should round trip: \(error)")
@@ -77,6 +80,7 @@ private func testLegacyTopLevelGameStateDecodesAndPreservesWindowSettings() {
         precondition(loaded.gameState.pomodoroSettings.durationMinutes == 30)
         precondition(loaded.gameState.keyPlots.count == MacKeyboardLayout.allKeys.count)
         precondition(loaded.gameState.keyPlots.first { $0.keyCode == 0 }?.progress == 11)
+        precondition(loaded.gameState.adoptedPets.map(\.definitionID) == ["dog"])
         precondition(loaded.windowSettings.isAlwaysOnTop == false)
         precondition(loaded.windowSettings.isVisible == false)
         precondition(loaded.windowSettings.x == 31)
@@ -111,6 +115,7 @@ private func testLegacyVersionOneSaveMigratesToKeyboardPlots() {
         precondition(loaded.gameState.tasks.map(\.title) == ["旧任务"])
         precondition(loaded.gameState.pomodoroSettings.durationMinutes == 30)
         precondition(loaded.gameState.keyPlots.count == MacKeyboardLayout.allKeys.count)
+        precondition(loaded.gameState.adoptedPets.map(\.definitionID) == ["dog"])
         precondition(loaded.windowSettings == WindowSettings())
     } catch {
         preconditionFailure("Legacy v1 state should migrate: \(error)")

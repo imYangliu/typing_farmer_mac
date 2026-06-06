@@ -63,6 +63,8 @@ public struct AppPersistedState: Codable, Equatable, Sendable {
             return
         }
 
+        // Older builds wrote GameState directly at the top level. Keep that
+        // shape readable so existing local farms survive the wrapper migration.
         version = AppPersistedState.currentVersion
         gameState = try GameState(from: decoder)
         windowSettings = try container.decodeIfPresent(WindowSettings.self, forKey: .windowSettings) ?? WindowSettings()

@@ -10,12 +10,13 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var windowSettings: WindowSettings
     @Published private(set) var permissionStatus: InputMonitor.PermissionStatus = .notAuthorized
     @Published private(set) var pomodoro: PomodoroTimerModel
-    @Published private(set) var harvestAnimationEvent: HarvestAnimationEvent?
+    @Published private(set) var harvestAnimationEvents: [HarvestAnimationEvent] = []
     @Published var newTaskTitle = ""
     @Published var selectedTab: AppTab = .farm
     @Published var lastError: String?
 
     let crops = CropDefinition.defaults
+    let petDefinitions = PetDefinition.defaults
 
     private let store: PersistenceStore
     private lazy var monitor = InputMonitor { [weak self] event in
@@ -24,7 +25,11 @@ final class AppViewModel: ObservableObject {
         }
     }
     private var timer: Timer?
-    private var petDogTimer: Timer?
+    private var petHarvestTimer: Timer?
+    private var pendingPetHarvests: [UUID: String] = [:]
+    private var nextPetHarvestAt: [UUID: Date] = [:]
+    private let petHarvestInterval: TimeInterval = 24
+    private let petHarvestCheckInterval: TimeInterval = 4
 
     init(store: PersistenceStore) {
         self.store = store
@@ -39,12 +44,12 @@ final class AppViewModel: ObservableObject {
             pomodoro = PomodoroTimerModel()
             lastError = "读取存档失败，已使用默认农场。"
         }
-        schedulePetDogTimer()
+        schedulePetHarvestTimer()
     }
 
     deinit {
         timer?.invalidate()
-        petDogTimer?.invalidate()
+        petHarvestTimer?.invalidate()
     }
 
     var cropsByID: [String: CropDefinition] {
@@ -65,6 +70,14 @@ final class AppViewModel: ObservableObject {
 
     var selectedCrop: CropDefinition? {
         cropsByID[state.selectedCropID]
+    }
+
+    var petDefinitionsByID: [String: PetDefinition] {
+        Dictionary(uniqueKeysWithValues: petDefinitions.map { ($0.id, $0) })
+    }
+
+    func petDefinition(for pet: PetState) -> PetDefinition? {
+        petDefinitionsByID[pet.definitionID]
     }
 
     func startInputMonitoring() {
@@ -109,7 +122,7 @@ final class AppViewModel: ObservableObject {
             }
         }
         if let animationEvent {
-            harvestAnimationEvent = animationEvent
+            appendHarvestEvents([animationEvent])
         }
     }
 
@@ -122,6 +135,12 @@ final class AppViewModel: ObservableObject {
     func unlockCrop(id: String) {
         updateState { engine in
             _ = engine.unlockCrop(id: id)
+        }
+    }
+
+    func adoptPet(definitionID: String) {
+        updateState { engine in
+            _ = engine.adoptPet(definitionID: definitionID)
         }
     }
 
@@ -178,8 +197,11 @@ final class AppViewModel: ObservableObject {
         state = .defaultState()
         windowSettings = WindowSettings()
         pomodoro = PomodoroTimerModel()
-        harvestAnimationEvent = nil
+        harvestAnimationEvents = []
+        pendingPetHarvests = [:]
+        nextPetHarvestAt = [:]
         newTaskTitle = ""
+        syncPetHarvestSchedule()
         save()
     }
 
@@ -226,36 +248,90 @@ final class AppViewModel: ObservableObject {
         }
     }
 
-    private func schedulePetDogTimer() {
-        petDogTimer?.invalidate()
-        petDogTimer = Timer.scheduledTimer(withTimeInterval: 24, repeats: true) { [weak self] _ in
+    private func schedulePetHarvestTimer() {
+        syncPetHarvestSchedule()
+        petHarvestTimer?.invalidate()
+        petHarvestTimer = Timer.scheduledTimer(withTimeInterval: petHarvestCheckInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.performPetDogHarvest()
+                self?.performPetHarvestChecks()
             }
         }
-        petDogTimer?.tolerance = 6
+        petHarvestTimer?.tolerance = 1.5
     }
 
-    private func performPetDogHarvest() {
-        var engine = FarmEngine(state: state, cropDefinitions: crops)
-        guard let result = engine.autoHarvestMaturePlot() else {
-            return
+    private func syncPetHarvestSchedule(now: Date = Date()) {
+        let adoptedIDs = Set(state.adoptedPets.map(\.id))
+        pendingPetHarvests = pendingPetHarvests.filter { adoptedIDs.contains($0.key) }
+        nextPetHarvestAt = nextPetHarvestAt.filter { adoptedIDs.contains($0.key) }
+
+        let stagger = state.adoptedPets.isEmpty
+            ? 0
+            : min(6, petHarvestInterval / Double(max(1, state.adoptedPets.count)))
+        for (index, pet) in state.adoptedPets.enumerated() where nextPetHarvestAt[pet.id] == nil {
+            nextPetHarvestAt[pet.id] = now.addingTimeInterval(Double(index) * stagger)
+        }
+    }
+
+    private func performPetHarvestChecks(now: Date = Date()) {
+        syncPetHarvestSchedule(now: now)
+        let engine = FarmEngine(state: state, cropDefinitions: crops, petDefinitions: petDefinitions)
+        var claimedKeyIDs = Set(pendingPetHarvests.values)
+        var events: [HarvestAnimationEvent] = []
+
+        for pet in state.adoptedPets {
+            guard pendingPetHarvests[pet.id] == nil,
+                  (nextPetHarvestAt[pet.id] ?? now) <= now,
+                  let definition = petDefinition(for: pet) else {
+                continue
+            }
+
+            nextPetHarvestAt[pet.id] = now.addingTimeInterval(petHarvestInterval)
+            guard let result = engine.firstMatureHarvestCandidate(excluding: claimedKeyIDs) else {
+                continue
+            }
+
+            pendingPetHarvests[pet.id] = result.keyID
+            claimedKeyIDs.insert(result.keyID)
+            events.append(HarvestAnimationEvent(
+                keyID: result.keyID,
+                keyCode: result.keyCode,
+                coins: result.coins,
+                source: .pet(PetHarvestSource(
+                    petID: pet.id,
+                    species: definition.species,
+                    assetPrefix: definition.assetPrefix
+                ))
+            ))
         }
 
-        state = engine.state
-        harvestAnimationEvent = HarvestAnimationEvent(
-            keyID: result.keyID,
-            keyCode: result.keyCode,
-            coins: result.coins,
-            source: .petDog
-        )
-        save()
+        appendHarvestEvents(events)
+    }
+
+    func completePetHarvest(petID: UUID, keyID: String) -> Bool {
+        guard pendingPetHarvests[petID] == keyID else {
+            return false
+        }
+        pendingPetHarvests[petID] = nil
+
+        var didHarvest = false
+        updateState { engine in
+            didHarvest = engine.harvest(keyID: keyID) != nil
+        }
+        return didHarvest
+    }
+
+    private func appendHarvestEvents(_ events: [HarvestAnimationEvent]) {
+        guard !events.isEmpty else {
+            return
+        }
+        harvestAnimationEvents = Array((harvestAnimationEvents + events).suffix(24))
     }
 
     private func updateState(_ mutation: (inout FarmEngine) -> Void) {
-        var engine = FarmEngine(state: state, cropDefinitions: crops)
+        var engine = FarmEngine(state: state, cropDefinitions: crops, petDefinitions: petDefinitions)
         mutation(&engine)
         state = engine.state
+        syncPetHarvestSchedule()
         save()
     }
 
@@ -271,6 +347,7 @@ final class AppViewModel: ObservableObject {
 
 extension Notification.Name {
     static let typingFarmerAlwaysOnTopChanged = Notification.Name("typingFarmerAlwaysOnTopChanged")
+    static let typingFarmerShowControlPanel = Notification.Name("typingFarmerShowControlPanel")
 }
 
 enum AppTab: String, CaseIterable, Identifiable {
@@ -286,7 +363,7 @@ enum AppTab: String, CaseIterable, Identifiable {
 struct HarvestAnimationEvent: Equatable, Identifiable {
     enum Source: Equatable {
         case player
-        case petDog
+        case pet(PetHarvestSource)
     }
 
     let id = UUID()
@@ -295,4 +372,10 @@ struct HarvestAnimationEvent: Equatable, Identifiable {
     let coins: Int
     let source: Source
     let timestamp = Date()
+}
+
+struct PetHarvestSource: Equatable {
+    let petID: UUID
+    let species: PetSpecies
+    let assetPrefix: String
 }

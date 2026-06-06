@@ -1,9 +1,14 @@
 import Foundation
 import TypingFarmerCore
 
+testDefaultStateIncludesOneDog()
 testKeyInputAdvancesOnlyMatchingPlot()
 testUnmappedKeyOnlyUpdatesStats()
 testHarvestMatureKeyAddsCoinsAndResetsPlot()
+testMatureHarvestCandidateDoesNotMutateState()
+testMatureHarvestCandidateCanExcludePendingKeys()
+testAdoptPetSpendsCoinsAndAllowsRepeats()
+testLegacyGameStateMigratesDefaultDog()
 testCannotUnlockCropWithoutEnoughCoins()
 testUnlockCropSpendsCoins()
 testDailyStatsStaySeparatedByDate()
@@ -13,6 +18,13 @@ testPomodoroCompletesOneSessionAndStops()
 testChangingDurationClampsAndResets()
 
 print("TypingFarmerCoreSelfTest passed")
+
+private func testDefaultStateIncludesOneDog() {
+    let state = GameState.defaultState()
+
+    precondition(state.adoptedPets.count == 1)
+    precondition(state.adoptedPets.first?.definitionID == "dog")
+}
 
 private func testKeyInputAdvancesOnlyMatchingPlot() {
     var engine = FarmEngine(state: .defaultState())
@@ -55,6 +67,70 @@ private func testHarvestMatureKeyAddsCoinsAndResetsPlot() {
     precondition(earned == 8)
     precondition(engine.state.coins == 8)
     precondition(engine.state.keyPlots[index].progress == 0)
+}
+
+private func testMatureHarvestCandidateDoesNotMutateState() {
+    var state = GameState.defaultState()
+    guard let index = state.keyPlots.firstIndex(where: { $0.keyCode == 0 }) else {
+        preconditionFailure("Default keyboard must include A.")
+    }
+    state.keyPlots[index].progress = 24
+    let engine = FarmEngine(state: state)
+
+    let candidate = engine.firstMatureHarvestCandidate()
+
+    precondition(candidate?.keyID == state.keyPlots[index].keyID)
+    precondition(candidate?.coins == 8)
+    precondition(engine.state.coins == 0)
+    precondition(engine.state.keyPlots[index].progress == 24)
+}
+
+private func testMatureHarvestCandidateCanExcludePendingKeys() {
+    var state = GameState.defaultState()
+    guard let firstIndex = state.keyPlots.firstIndex(where: { $0.keyCode == 0 }),
+          let secondIndex = state.keyPlots.firstIndex(where: { $0.keyCode == 1 }) else {
+        preconditionFailure("Default keyboard must include A and S.")
+    }
+    state.keyPlots[firstIndex].progress = 24
+    state.keyPlots[secondIndex].progress = 24
+    let engine = FarmEngine(state: state)
+
+    let candidate = engine.firstMatureHarvestCandidate(excluding: [state.keyPlots[firstIndex].keyID])
+
+    precondition(candidate?.keyID == state.keyPlots[secondIndex].keyID)
+}
+
+private func testAdoptPetSpendsCoinsAndAllowsRepeats() {
+    var state = GameState.defaultState()
+    state.coins = 400
+    var engine = FarmEngine(state: state)
+
+    precondition(engine.adoptPet(definitionID: "cat", adoptedAt: Date(timeIntervalSince1970: 10)))
+    precondition(engine.adoptPet(definitionID: "cat", adoptedAt: Date(timeIntervalSince1970: 20)))
+    precondition(engine.state.adoptedPets.map(\.definitionID) == ["dog", "cat", "cat"])
+    precondition(engine.state.coins == 120)
+}
+
+private func testLegacyGameStateMigratesDefaultDog() {
+    let json = """
+    {
+      "version": 2,
+      "coins": 0,
+      "unlockedCropIDs": ["wheat"],
+      "keyPlots": [],
+      "selectedCropID": "wheat",
+      "tasks": [],
+      "dailyStats": {},
+      "pomodoroSettings": {"durationMinutes": 25}
+    }
+    """
+
+    do {
+        let decoded = try JSONDecoder().decode(GameState.self, from: Data(json.utf8))
+        precondition(decoded.adoptedPets.map(\.definitionID) == ["dog"])
+    } catch {
+        preconditionFailure("Legacy GameState should migrate default dog: \(error)")
+    }
 }
 
 private func testCannotUnlockCropWithoutEnoughCoins() {

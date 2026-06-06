@@ -48,6 +48,8 @@ final class InputMonitor {
             return true
         }
 
+        // Use a listen-only session event tap so farming reacts to input without
+        // delaying, changing, or consuming the user's real keyboard/mouse events.
         let eventMask =
             (1 << UInt64(CGEventType.keyDown.rawValue)) |
             (1 << UInt64(CGEventType.leftMouseDown.rawValue)) |
