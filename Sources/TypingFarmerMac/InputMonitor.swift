@@ -1,6 +1,7 @@
 import ApplicationServices
 import Foundation
 import TypingFarmerCore
+import TypingFarmerMacSupport
 
 final class InputMonitor {
     enum PermissionStatus: Equatable {
@@ -80,7 +81,7 @@ final class InputMonitor {
                         timestamp: Date(),
                         count: 1,
                         keyCode: keyCode,
-                        keyLabel: keyCode.flatMap { KeyboardLayout.label(forKeyCode: $0) }
+                        keyLabel: keyCode.flatMap { MacKeyboardLayout.label(forKeyCode: $0) }
                     )
                 )
             }

@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TypingFarmerCore
+import TypingFarmerMacSupport
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
@@ -23,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         item.button?.action = #selector(toggleWindow(_:))
 
         model.startInputMonitoring()
-        if model.state.windowSettings.isVisible {
+        if model.windowSettings.isVisible {
             controller.showWindow(nil)
         }
     }
@@ -39,7 +40,7 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
     init(model: AppViewModel) {
         self.model = model
 
-        let settings = model.state.windowSettings
+        let settings = model.windowSettings
         let initialSize = NSSize(width: max(1040, settings.width), height: max(680, settings.height))
         let rect: NSRect
         if let x = settings.x, let y = settings.y {
@@ -114,7 +115,7 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc private func applyWindowLevel() {
-        window?.level = model.state.windowSettings.isAlwaysOnTop ? .floating : .normal
+        window?.level = model.windowSettings.isAlwaysOnTop ? .floating : .normal
     }
 
     @objc private func hideGameWindow() {

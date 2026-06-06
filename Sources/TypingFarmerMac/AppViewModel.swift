@@ -2,10 +2,12 @@ import AppKit
 import Foundation
 import SwiftUI
 import TypingFarmerCore
+import TypingFarmerMacSupport
 
 @MainActor
 final class AppViewModel: ObservableObject {
     @Published private(set) var state: GameState
+    @Published private(set) var windowSettings: WindowSettings
     @Published private(set) var permissionStatus: InputMonitor.PermissionStatus = .notAuthorized
     @Published private(set) var pomodoro: PomodoroTimerModel
     @Published private(set) var harvestAnimationEvent: HarvestAnimationEvent?
@@ -28,10 +30,12 @@ final class AppViewModel: ObservableObject {
         self.store = store
         do {
             let loadedState = try store.load()
-            state = loadedState
-            pomodoro = PomodoroTimerModel(settings: loadedState.pomodoroSettings)
+            state = loadedState.gameState
+            windowSettings = loadedState.windowSettings
+            pomodoro = PomodoroTimerModel(settings: loadedState.gameState.pomodoroSettings)
         } catch {
             state = .defaultState()
+            windowSettings = WindowSettings()
             pomodoro = PomodoroTimerModel()
             lastError = "读取存档失败，已使用默认农场。"
         }
@@ -172,6 +176,7 @@ final class AppViewModel: ObservableObject {
 
     func resetFarm() {
         state = .defaultState()
+        windowSettings = WindowSettings()
         pomodoro = PomodoroTimerModel()
         harvestAnimationEvent = nil
         newTaskTitle = ""
@@ -183,21 +188,21 @@ final class AppViewModel: ObservableObject {
     }
 
     func setAlwaysOnTop(_ isAlwaysOnTop: Bool) {
-        state.windowSettings.isAlwaysOnTop = isAlwaysOnTop
+        windowSettings.isAlwaysOnTop = isAlwaysOnTop
         save()
         NotificationCenter.default.post(name: .typingFarmerAlwaysOnTopChanged, object: nil)
     }
 
     func setWindowVisible(_ isVisible: Bool) {
-        state.windowSettings.isVisible = isVisible
+        windowSettings.isVisible = isVisible
         save()
     }
 
     func updateWindowFrame(x: Double, y: Double, width: Double, height: Double) {
-        state.windowSettings.x = x
-        state.windowSettings.y = y
-        state.windowSettings.width = width
-        state.windowSettings.height = height
+        windowSettings.x = x
+        windowSettings.y = y
+        windowSettings.width = width
+        windowSettings.height = height
         save()
     }
 
@@ -256,7 +261,7 @@ final class AppViewModel: ObservableObject {
 
     private func save() {
         do {
-            try store.save(state)
+            try store.save(AppPersistedState(gameState: state, windowSettings: windowSettings))
             lastError = nil
         } catch {
             lastError = "保存失败：\(error.localizedDescription)"

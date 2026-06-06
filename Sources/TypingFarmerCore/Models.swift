@@ -290,31 +290,6 @@ public struct PomodoroSettings: Codable, Equatable, Sendable {
     }
 }
 
-public struct WindowSettings: Codable, Equatable, Sendable {
-    public var isAlwaysOnTop: Bool
-    public var isVisible: Bool
-    public var x: Double?
-    public var y: Double?
-    public var width: Double
-    public var height: Double
-
-    public init(
-        isAlwaysOnTop: Bool = true,
-        isVisible: Bool = true,
-        x: Double? = nil,
-        y: Double? = nil,
-        width: Double = 1040,
-        height: Double = 680
-    ) {
-        self.isAlwaysOnTop = isAlwaysOnTop
-        self.isVisible = isVisible
-        self.x = x
-        self.y = y
-        self.width = max(1040, width)
-        self.height = max(680, height)
-    }
-}
-
 public struct GameState: Codable, Equatable, Sendable {
     public static let currentVersion = 2
 
@@ -326,7 +301,6 @@ public struct GameState: Codable, Equatable, Sendable {
     public var tasks: [FarmTask]
     public var dailyStats: [String: DailyStats]
     public var pomodoroSettings: PomodoroSettings
-    public var windowSettings: WindowSettings
 
     public init(
         version: Int = GameState.currentVersion,
@@ -336,8 +310,7 @@ public struct GameState: Codable, Equatable, Sendable {
         selectedCropID: String = "wheat",
         tasks: [FarmTask] = [],
         dailyStats: [String: DailyStats] = [:],
-        pomodoroSettings: PomodoroSettings = PomodoroSettings(),
-        windowSettings: WindowSettings = WindowSettings()
+        pomodoroSettings: PomodoroSettings = PomodoroSettings()
     ) {
         self.version = version
         self.coins = max(0, coins)
@@ -347,7 +320,6 @@ public struct GameState: Codable, Equatable, Sendable {
         self.tasks = tasks
         self.dailyStats = dailyStats
         self.pomodoroSettings = pomodoroSettings
-        self.windowSettings = windowSettings
     }
 
     public static func defaultState() -> GameState {
@@ -382,7 +354,6 @@ public struct GameState: Codable, Equatable, Sendable {
         case tasks
         case dailyStats
         case pomodoroSettings
-        case windowSettings
     }
 
     public init(from decoder: Decoder) throws {
@@ -399,7 +370,6 @@ public struct GameState: Codable, Equatable, Sendable {
         tasks = try container.decodeIfPresent([FarmTask].self, forKey: .tasks) ?? []
         dailyStats = try container.decodeIfPresent([String: DailyStats].self, forKey: .dailyStats) ?? [:]
         pomodoroSettings = try container.decodeIfPresent(PomodoroSettings.self, forKey: .pomodoroSettings) ?? PomodoroSettings()
-        windowSettings = try container.decodeIfPresent(WindowSettings.self, forKey: .windowSettings) ?? WindowSettings()
 
         if let decodedKeyPlots, !decodedKeyPlots.isEmpty, decodedVersion >= 2 {
             keyPlots = GameState.normalizedKeyPlots(decodedKeyPlots)
@@ -418,7 +388,6 @@ public struct GameState: Codable, Equatable, Sendable {
         try container.encode(tasks, forKey: .tasks)
         try container.encode(dailyStats, forKey: .dailyStats)
         try container.encode(pomodoroSettings, forKey: .pomodoroSettings)
-        try container.encode(windowSettings, forKey: .windowSettings)
     }
 }
 

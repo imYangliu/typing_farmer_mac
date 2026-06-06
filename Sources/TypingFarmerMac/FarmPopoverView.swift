@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import TypingFarmerCore
+import TypingFarmerMacSupport
 
 struct FarmGameWindowView: View {
     @ObservedObject var model: AppViewModel
@@ -73,8 +74,8 @@ private struct GameHUDView: View {
             PermissionPill(status: model.permissionStatus)
             CoinPill(value: model.state.coins)
 
-            GameIconButton(title: model.state.windowSettings.isAlwaysOnTop ? "取消置顶" : "窗口置顶", systemName: model.state.windowSettings.isAlwaysOnTop ? "pin.fill" : "pin") {
-                model.setAlwaysOnTop(!model.state.windowSettings.isAlwaysOnTop)
+            GameIconButton(title: model.windowSettings.isAlwaysOnTop ? "取消置顶" : "窗口置顶", systemName: model.windowSettings.isAlwaysOnTop ? "pin.fill" : "pin") {
+                model.setAlwaysOnTop(!model.windowSettings.isAlwaysOnTop)
             }
 
             GameIconButton(title: "隐藏窗口", systemName: "xmark") {
@@ -192,25 +193,32 @@ private struct KeyboardFarmView: View {
 
     private let rowSpacing: CGFloat = 12
     private let keySpacing: CGFloat = 8
+    private let contentPadding: CGFloat = 14
     private let petLaneHeight: CGFloat = 52
 
     var body: some View {
         GeometryReader { geometry in
-            let contentWidth = max(1, geometry.size.width - 28)
-            let keyAreaHeight = max(1, geometry.size.height - petLaneHeight)
-            let rowCandidates = KeyboardLayout.rows.enumerated().map { index, row in
+            let contentWidth = max(1, geometry.size.width - contentPadding * 2)
+            let contentHeight = max(1, geometry.size.height - contentPadding * 2)
+            let keyAreaHeight = max(1, contentHeight - petLaneHeight)
+            let rowCandidates = MacKeyboardLayout.rows.enumerated().map { index, row in
                 let rowUnits = row.reduce(0) { $0 + keyWidthUnits(for: $1) } + rowIndentUnits(for: index)
                 let rowSpacingWidth = CGFloat(row.count - 1) * keySpacing
                 return (contentWidth - rowSpacingWidth) / rowUnits
             }
             let unitWidth = max(24, rowCandidates.min() ?? 34)
             let keyHeight = max(42, min(76, (keyAreaHeight - rowSpacing * 4 - 24) / 5))
-            let keyAreaSize = CGSize(width: geometry.size.width, height: keyAreaHeight)
-            let spritePlots = farmSpritePlots(unitWidth: unitWidth, keyHeight: keyHeight, containerSize: keyAreaSize)
+            let contentSize = CGSize(width: contentWidth, height: contentHeight)
+            let spritePlots = farmSpritePlots(
+                unitWidth: unitWidth,
+                keyHeight: keyHeight,
+                keyAreaHeight: keyAreaHeight,
+                contentSize: contentSize
+            )
 
             ZStack {
                 VStack(spacing: rowSpacing) {
-                    ForEach(Array(KeyboardLayout.rows.enumerated()), id: \.offset) { index, row in
+                    ForEach(Array(MacKeyboardLayout.rows.enumerated()), id: \.offset) { index, row in
                         HStack(spacing: keySpacing) {
                             ForEach(row) { key in
                                 let plot = model.state.keyPlots.first { $0.keyCode == key.keyCode }
@@ -243,10 +251,11 @@ private struct KeyboardFarmView: View {
                     plots: spritePlots,
                     harvestEvent: model.harvestAnimationEvent
                 )
+                .frame(width: contentWidth, height: contentHeight)
                 .allowsHitTesting(false)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 14)
+            .frame(width: contentWidth, height: contentHeight)
+            .padding(contentPadding)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black.opacity(0.08))
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -278,18 +287,23 @@ private struct KeyboardFarmView: View {
         return CGFloat(key.widthUnits)
     }
 
-    private func farmSpritePlots(unitWidth: CGFloat, keyHeight: CGFloat, containerSize: CGSize) -> [FarmSpritePlot] {
+    private func farmSpritePlots(
+        unitWidth: CGFloat,
+        keyHeight: CGFloat,
+        keyAreaHeight: CGFloat,
+        contentSize: CGSize
+    ) -> [FarmSpritePlot] {
         let definitions = model.cropsByID
         let now = Date()
-        let totalHeight = CGFloat(KeyboardLayout.rows.count) * keyHeight + CGFloat(KeyboardLayout.rows.count - 1) * rowSpacing
-        let startY = max(0, (containerSize.height - totalHeight) / 2)
+        let totalHeight = CGFloat(MacKeyboardLayout.rows.count) * keyHeight + CGFloat(MacKeyboardLayout.rows.count - 1) * rowSpacing
+        let startY = max(0, (keyAreaHeight - totalHeight) / 2)
 
-        return KeyboardLayout.rows.enumerated().flatMap { rowIndex, row in
+        return MacKeyboardLayout.rows.enumerated().flatMap { rowIndex, row in
             let rowIndent = rowIndent(for: rowIndex, unitWidth: unitWidth)
             let rowWidth = rowIndent
                 + row.reduce(0) { $0 + keyWidthUnits(for: $1) * unitWidth }
                 + CGFloat(row.count - 1) * keySpacing
-            var x = max(0, (containerSize.width - rowWidth) / 2) + rowIndent
+            var x = max(0, (contentSize.width - rowWidth) / 2) + rowIndent
             let y = startY + CGFloat(rowIndex) * (keyHeight + rowSpacing)
 
             return row.compactMap { key -> FarmSpritePlot? in
@@ -369,15 +383,29 @@ private struct KeyFarmTile: View {
         } label: {
             GeometryReader { geometry in
                 let tileSize = geometry.size
+                let soilAssetName = keySoilAssetName(for: tileSize)
+                let visualScale = soilVisualScale(for: tileSize)
+                let visualSize = CGSize(width: tileSize.width * visualScale, height: tileSize.height * visualScale)
                 ZStack {
-                    tileBase
+                    Ellipse()
+                        .fill(.black.opacity(0.22))
+                        .frame(width: visualSize.width * 0.86, height: max(10, visualSize.height * 0.22))
+                        .offset(y: tileSize.height * 0.40)
+                        .blur(radius: 4)
 
-                    ArtImage(name: keySoilAssetName, contentMode: .fill)
-                        .frame(width: tileSize.width, height: tileSize.height)
-                        .clipped()
-                        .opacity(1)
-                        .saturation(isMature ? 1.10 : 0.92 + progress * 0.16)
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
+                    ArtImage(name: soilAssetName, contentMode: .fit)
+                        .frame(width: visualSize.width, height: visualSize.height)
+                        .opacity(0.98)
+                        .saturation(isMature ? 1.12 : 0.96 + progress * 0.14)
+                        .brightness(isMature ? 0.025 : 0)
+                        .shadow(color: .black.opacity(0.18), radius: 2, x: 0, y: 2)
+                        .overlay(
+                            cropGroundOverlay
+                                .mask(
+                                    ArtImage(name: soilAssetName, contentMode: .fit)
+                                        .frame(width: visualSize.width, height: visualSize.height)
+                                )
+                        )
 
                     cropImage(in: geometry.size)
 
@@ -405,33 +433,24 @@ private struct KeyFarmTile: View {
 
                         ProgressBar(progress: progress, isMature: isMature)
                     }
-                    .padding(5)
+                    .padding(.horizontal, 6)
+                    .padding(.top, max(4, tileSize.height * 0.08))
+                    .padding(.bottom, max(7, tileSize.height * 0.12))
 
                     if isMature || wasRecentlyHit {
-                        RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(tileStrokeColor, lineWidth: tileStrokeWidth)
-                            .shadow(color: tileGlowColor, radius: 8)
+                        ArtImage(name: soilAssetName, contentMode: .fit)
+                            .frame(width: visualSize.width, height: visualSize.height)
+                            .opacity(isMature ? 0.34 : 0.24)
+                            .brightness(isMature ? 0.08 : 0.04)
+                            .shadow(color: tileGlowColor, radius: 9)
+                            .allowsHitTesting(false)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 5))
             }
         }
         .buttonStyle(.plain)
+        .focusable(false)
         .help(isMature ? "点击收获" : "点击改种当前作物")
-    }
-
-    private var tileBase: some View {
-        RoundedRectangle(cornerRadius: 5)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        Color(red: 0.18, green: 0.17, blue: 0.07).opacity(0.58),
-                        Color(red: 0.12, green: 0.12, blue: 0.05).opacity(0.66)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
     }
 
     private func cropImage(in size: CGSize) -> some View {
@@ -440,8 +459,9 @@ private struct KeyFarmTile: View {
             .frame(width: cropWidth, height: max(28, size.height * cropHeightRatio))
             .opacity(cropOpacity)
             .scaleEffect(isMature ? 1.08 : 0.82 + progress * 0.24)
-            .offset(y: isMature ? -2 : 3 - progress * 5)
-            .shadow(color: isMature ? .yellow.opacity(0.55) : .black.opacity(0.20), radius: isMature ? 8 : 3, y: 2)
+            .offset(y: isMature ? -8 : -2 - progress * 7)
+            .shadow(color: .black.opacity(0.24), radius: 2.5, x: 0, y: 4)
+            .shadow(color: isMature ? .yellow.opacity(0.55) : .black.opacity(0.12), radius: isMature ? 8 : 3, y: 2)
             .animation(.spring(response: 0.24, dampingFraction: 0.70), value: progress)
             .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: isMature)
     }
@@ -456,6 +476,48 @@ private struct KeyFarmTile: View {
 
     private var cropOpacity: Double {
         isMature ? 1 : 0.72 + progress * 0.24
+    }
+
+    private func soilVisualScale(for size: CGSize) -> CGFloat {
+        let aspect = size.width / max(1, size.height)
+        switch aspect {
+        case ..<1.28:
+            return 1.22
+        case ..<1.85:
+            return 1.16
+        case ..<3.2:
+            return 1.11
+        default:
+            return 1.06
+        }
+    }
+
+    private var cropGroundOverlay: some View {
+        LinearGradient(
+            colors: [
+                cropGroundColor.opacity(0.05 + progress * 0.08),
+                cropGroundColor.opacity(0.11 + progress * 0.13),
+                Color.clear
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        .blendMode(.softLight)
+    }
+
+    private var cropGroundColor: Color {
+        switch crop?.id {
+        case "wheat":
+            return Color(red: 0.95, green: 0.72, blue: 0.22)
+        case "tomato":
+            return Color(red: 0.30, green: 0.72, blue: 0.32)
+        case "corn":
+            return Color(red: 0.78, green: 0.88, blue: 0.24)
+        case "strawberry":
+            return Color(red: 0.90, green: 0.28, blue: 0.36)
+        default:
+            return Color(red: 0.55, green: 0.72, blue: 0.34)
+        }
     }
 
     private var tileStrokeColor: Color {
@@ -490,8 +552,19 @@ private struct KeyFarmTile: View {
         return "\(crop.id)_stage_\(stage)"
     }
 
-    private var keySoilAssetName: String {
-        "key_soil_fill_stage_\(soilStage)"
+    private func keySoilAssetName(for size: CGSize) -> String {
+        let stage = soilStage
+        let aspect = size.width / max(1, size.height)
+        switch aspect {
+        case ..<1.28:
+            return "key_soil_stage_\(stage)"
+        case ..<1.85:
+            return "key_soil_stage_\(stage)_wide_1_5"
+        case ..<3.2:
+            return "key_soil_stage_\(stage)_wide_2_2"
+        default:
+            return "key_soil_stage_\(stage)_wide_4_8"
+        }
     }
 
     private var soilStage: Int {
@@ -512,19 +585,20 @@ private struct HarvestValueBadge: View {
     var value: Int
 
     var body: some View {
-        HStack(spacing: 3) {
+        HStack(spacing: 5) {
             ArtImage(name: "coin", contentMode: .fit)
-                .frame(width: 12, height: 12)
+                .frame(width: 18, height: 18)
             Text("+\(value)")
-                .font(.caption2.weight(.heavy).monospacedDigit())
+                .font(.system(size: 14, weight: .heavy, design: .rounded).monospacedDigit())
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .background(Capsule().fill(Color(red: 0.53, green: 0.30, blue: 0.05).opacity(0.88)))
-        .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(Color(red: 0.55, green: 0.31, blue: 0.04).opacity(0.94)))
+        .overlay(Capsule().stroke(.white.opacity(0.28), lineWidth: 1))
+        .shadow(color: .black.opacity(0.32), radius: 4, y: 2)
     }
 }
 
@@ -955,7 +1029,7 @@ private struct SettingsPanel: View {
 
     private var alwaysOnTopBinding: Binding<Bool> {
         Binding(
-            get: { model.state.windowSettings.isAlwaysOnTop },
+            get: { model.windowSettings.isAlwaysOnTop },
             set: { model.setAlwaysOnTop($0) }
         )
     }

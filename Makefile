@@ -2,6 +2,7 @@ SWIFT ?= swift
 
 APP_TARGET := TypingFarmerMac
 SELFTEST_TARGET := TypingFarmerCoreSelfTest
+MAC_SUPPORT_SELFTEST_TARGET := TypingFarmerMacSupportSelfTest
 
 .PHONY: help build release test selftest run clean
 
@@ -27,6 +28,7 @@ test:
 
 selftest:
 	$(SWIFT) run $(SELFTEST_TARGET)
+	$(SWIFT) run $(MAC_SUPPORT_SELFTEST_TARGET)
 
 run:
 	$(SWIFT) run $(APP_TARGET)

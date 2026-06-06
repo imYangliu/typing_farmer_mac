@@ -7,9 +7,7 @@ testHarvestMatureKeyAddsCoinsAndResetsPlot()
 testCannotUnlockCropWithoutEnoughCoins()
 testUnlockCropSpendsCoins()
 testDailyStatsStaySeparatedByDate()
-testMissingFileLoadsDefaultState()
-testSaveAndLoadRoundTripsState()
-testVersionOneSaveMigratesToKeyboardPlots()
+testGameStateEncodingOmitsWindowSettings()
 testPomodoroStartPauseAndReset()
 testPomodoroCompletesOneSessionAndStops()
 testChangingDurationClampsAndResets()
@@ -94,67 +92,13 @@ private func testDailyStatsStaySeparatedByDate() {
     precondition(engine.todayStats(now: dayTwo).mouseCount == 4)
 }
 
-private func testMissingFileLoadsDefaultState() {
-    let url = temporaryFileURL()
-    let store = PersistenceStore(fileURL: url)
-    let state: GameState
+private func testGameStateEncodingOmitsWindowSettings() {
     do {
-        state = try store.load()
+        let data = try JSONEncoder().encode(GameState.defaultState())
+        let json = String(decoding: data, as: UTF8.self)
+        precondition(!json.contains("windowSettings"))
     } catch {
-        preconditionFailure("Loading a missing file should not throw: \(error)")
-    }
-
-    precondition(state.coins == 0)
-    precondition(state.unlockedCropIDs == ["wheat"])
-    precondition(state.keyPlots.count == KeyboardLayout.allKeys.count)
-    precondition(state.version == GameState.currentVersion)
-}
-
-private func testSaveAndLoadRoundTripsState() {
-    let url = temporaryFileURL()
-    let store = PersistenceStore(fileURL: url)
-    var state = GameState.defaultState()
-    state.coins = 123
-    state.tasks = [FarmTask(title: "写日报")]
-    state.keyPlots[0].progress = 7
-
-    do {
-        try store.save(state)
-        let loaded = try store.load()
-        precondition(loaded.coins == 123)
-        precondition(loaded.tasks.map(\.title) == ["写日报"])
-        precondition(loaded.keyPlots[0].progress == 7)
-    } catch {
-        preconditionFailure("Save/load round trip should not throw: \(error)")
-    }
-}
-
-private func testVersionOneSaveMigratesToKeyboardPlots() {
-    let url = temporaryFileURL()
-    let json = """
-    {
-      "version": 1,
-      "coins": 77,
-      "unlockedCropIDs": ["wheat", "tomato"],
-      "plots": [{"id": "\(UUID())", "cropID": "wheat", "progress": 9}],
-      "tasks": [{"id": "\(UUID())", "title": "旧任务", "isDone": false, "createdAt": "2026-06-05T08:00:00Z"}],
-      "dailyStats": {},
-      "pomodoroSettings": {"durationMinutes": 30}
-    }
-    """
-
-    do {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data(json.utf8).write(to: url)
-        let state = try PersistenceStore(fileURL: url).load()
-        precondition(state.version == GameState.currentVersion)
-        precondition(state.coins == 77)
-        precondition(state.unlockedCropIDs.contains("tomato"))
-        precondition(state.tasks.map(\.title) == ["旧任务"])
-        precondition(state.pomodoroSettings.durationMinutes == 30)
-        precondition(state.keyPlots.count == KeyboardLayout.allKeys.count)
-    } catch {
-        preconditionFailure("V1 migration should not throw: \(error)")
+        preconditionFailure("GameState should encode without app window settings: \(error)")
     }
 }
 
@@ -192,10 +136,4 @@ private func testChangingDurationClampsAndResets() {
     timer.setDurationMinutes(240)
     precondition(timer.durationMinutes == 180)
     precondition(timer.remainingSeconds == 10_800)
-}
-
-private func temporaryFileURL() -> URL {
-    FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        .appendingPathComponent("state.json")
 }

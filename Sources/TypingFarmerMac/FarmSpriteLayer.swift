@@ -222,28 +222,28 @@ fileprivate final class FarmSpriteScene: SKScene {
 
     private func emitCoinFlight(from start: CGPoint, coins: Int) {
         let hudTarget = CGPoint(x: size.width - 52, y: size.height + 24)
-        let coin = SKShapeNode(circleOfRadius: 7)
+        let coin = SKShapeNode(circleOfRadius: 11)
         coin.fillColor = NSColor(calibratedRed: 1.0, green: 0.73, blue: 0.18, alpha: 0.96)
-        coin.strokeColor = NSColor(calibratedWhite: 1, alpha: 0.65)
-        coin.lineWidth = 1.5
+        coin.strokeColor = NSColor(calibratedWhite: 1, alpha: 0.78)
+        coin.lineWidth = 2.2
         coin.position = start
         coin.zPosition = 20
         particleNode.addChild(coin)
 
         let label = SKLabelNode(text: "+\(coins)")
         label.fontName = "Menlo-Bold"
-        label.fontSize = 13
+        label.fontSize = 20
         label.fontColor = NSColor(calibratedWhite: 1, alpha: 0.95)
         label.verticalAlignmentMode = .center
-        label.position = CGPoint(x: start.x + 16, y: start.y + 4)
+        label.position = CGPoint(x: start.x + 24, y: start.y + 8)
         label.zPosition = 21
         particleNode.addChild(label)
 
         let fly = SKAction.move(to: hudTarget, duration: 0.86)
         fly.timingMode = .easeInEaseOut
-        coin.run(.sequence([.group([fly, .scale(to: 0.55, duration: 0.86)]), .removeFromParent()]))
+        coin.run(.sequence([.group([fly, .scale(to: 0.62, duration: 0.86)]), .removeFromParent()]))
         label.run(.sequence([
-            .group([.moveBy(x: 0, y: 22, duration: 0.7), .fadeOut(withDuration: 0.7)]),
+            .group([.moveBy(x: 0, y: 30, duration: 0.78), .fadeOut(withDuration: 0.78)]),
             .removeFromParent()
         ]))
     }
