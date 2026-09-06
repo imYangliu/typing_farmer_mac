@@ -1,5 +1,7 @@
 # 溪谷农场 4.2 · 游戏 HUD
 
+> 历史迭代记录：本文的测试数、存档格式与当时行为仅描述该次迭代。当前运行方式见 [README](../README.md)，素材与重生成见 [资产文档](assets/README.md)。历史存档迁移代码已移除。
+
 ## 本次改动
 
 主画面移除常驻大标题、完整任务卡和顶部库存列表。左上保留当前订单摘要与信封入口，右上保留金币；章节变化时短暂提示。
@@ -28,4 +30,4 @@
 
 ## 图标素材
 
-使用内置 `image_gen.imagegen` 生成并原样保存到 `game/assets/pixel/hud-icons.png`。完整提示词与分格说明见 [生成记录](hud-asset-prompt.md)。作物图标复用项目现有的像素素材。
+使用内置 `image_gen.imagegen` 生成并原样保存到 `game/assets/pixel/hud-icons.png`。完整提示词与分格说明见 [生成记录](assets/hud.md)。作物图标复用项目现有的像素素材。

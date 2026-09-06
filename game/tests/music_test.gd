@@ -25,7 +25,7 @@ func run() -> void:
 	music.step(2.0,"missing-a")
 	var fallback_voice = music.active
 	music.step(0.1,"missing-b")
-	if music.active != fallback_voice or not music.current_path.ends_with("farm-theme.mp3"): failures.append("shared fallback stays playing")
+	if music.active != fallback_voice or not music.current_path.ends_with("day.mp3"): failures.append("shared fallback stays playing")
 	state.music_enabled = false
 	music.step(2.0,"missing-b")
 	if music.players[0].playing or music.players[1].playing: failures.append("mute stops both voices")

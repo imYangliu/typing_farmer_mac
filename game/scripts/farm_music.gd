@@ -1,6 +1,6 @@
 class_name FarmMusic
 extends Node
-## User-supplied scene music plays locally; the original theme remains a missing-track fallback.
+## Four user-supplied scene tracks play locally; unknown scenes reuse the day track.
 const TRACKS = {"day":"溪谷的呼吸","night":"窗畔谷风","pond":"粼粼日光","bakery":"麦田上的阳光"}
 var players: Array[AudioStreamPlayer] = []
 var gains: Array[float] = [0.0,0.0]
@@ -28,7 +28,7 @@ func track_for(scene: String) -> String:
 		if ResourceLoader.exists(path):
 			resolved[scene] = path
 			return path
-	resolved[scene] = "res://assets/audio/music/farm-theme.mp3"
+	resolved[scene] = "res://assets/audio/music/day.mp3"
 	return resolved[scene]
 
 func step(delta: float, scene: String) -> void:
@@ -36,7 +36,7 @@ func step(delta: float, scene: String) -> void:
 	var desired: String = track_for(scene)
 	if desired != current_path:
 		current_path = desired
-		title = "原有农场主题" if desired.ends_with("farm-theme.mp3") else str(TRACKS.get(scene,"溪谷音乐"))
+		title = str(TRACKS.get(desired.get_file().get_basename(),"溪谷音乐"))
 		active = 1-active
 		players[active].stop()
 		var music = load(desired).duplicate()

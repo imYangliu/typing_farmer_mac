@@ -23,6 +23,7 @@ case "${1:-run}" in
     "$GODOT_BIN" --headless --path game --import > /tmp/valley-import.log 2>&1
     run_checked "$GODOT_BIN" --headless --path game --script tests/state_test.gd
     run_checked "$GODOT_BIN" --headless --path game --script tests/music_test.gd
+    run_checked "$GODOT_BIN" --headless --path game --script tests/sprite_test.gd
     run_checked "$GODOT_BIN" --headless --path game -- --smoke
     ;;
   package)

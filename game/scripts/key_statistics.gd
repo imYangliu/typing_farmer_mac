@@ -64,17 +64,17 @@ func to_dict() -> Dictionary:
 	return {"lifetime":lifetime.duplicate(),"days":days.duplicate(true),"started":started}
 
 func restore(data: Variant) -> bool:
-	if not data is Dictionary or not valid_counts(data.get("lifetime",{})): return false
-	var history = data.get("days",{})
-	var start = data.get("started","")
+	if not data is Dictionary or not valid_counts(data.get("lifetime")): return false
+	var history = data.get("days")
+	var start = data.get("started")
 	if not history is Dictionary or history.size() > 31 or not start is String or (start != "" and not valid_date(start)): return false
 	var sum: Dictionary = {}
 	for date in history:
 		if not date is String or not valid_date(date) or not valid_counts(history[date]): return false
 		for key in history[date]: sum[key] = int(sum.get(key,0))+int(history[date][key])
 	for key in sum:
-		if int(sum[key]) > int(data.get("lifetime",{}).get(key,0)): return false
-	lifetime = data.get("lifetime",{}).duplicate()
+		if int(sum[key]) > int(data.lifetime.get(key,0)): return false
+	lifetime = data.lifetime.duplicate()
 	days = history.duplicate(true)
 	for key in lifetime: lifetime[key] = int(lifetime[key])
 	for date in days:

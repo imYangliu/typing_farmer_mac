@@ -9,7 +9,6 @@ const TOTAL_COUNT = 36
 const STEP = 1.30
 const KEY_SIZE = 1.12
 const SPACE_CODE = 49
-const LEGACY_LABELS = ["Q","W","E","R","T","Y","A","S","D","F","G","H","Z","X","C","V","B","N"]
 
 static func position(index: int) -> Vector3:
 	# Letter rows deliberately retain the stagger of a real Mac keyboard.
@@ -34,18 +33,24 @@ static func mac_for_local(physical_keycode: int) -> int:
 	var extra = {KEY_TAB:48,KEY_BACKSPACE:51,KEY_BACKSLASH:42,KEY_BRACKETLEFT:33,KEY_BRACKETRIGHT:30,KEY_SEMICOLON:41,KEY_APOSTROPHE:39,KEY_COMMA:43,KEY_PERIOD:47,KEY_SLASH:44,KEY_MINUS:27,KEY_EQUAL:24,KEY_QUOTELEFT:50}
 	return int(extra.get(physical_keycode,-1))
 
-# ANSI Mac key widths for the statistics view. A physical layout, never typed text.
+# MacBook ANSI: each row spans 15 units; arrow keys use their own half-height geometry.
+# Touch ID is a visual placeholder, not an observable key event.
 const STAT_ROWS = [
-	[["esc",53,1.3],["F1",122,1],["F2",120,1],["F3",99,1],["F4",118,1],["F5",96,1],["F6",97,1],["F7",98,1],["F8",100,1],["F9",101,1],["F10",109,1],["F11",103,1],["F12",111,1]],
-	[["`",50,1],["1",18,1],["2",19,1],["3",20,1],["4",21,1],["5",23,1],["6",22,1],["7",26,1],["8",28,1],["9",25,1],["0",29,1],["−",27,1],["=",24,1],["delete",51,1.7]],
-	[["tab",48,1.4],["Q",12,1],["W",13,1],["E",14,1],["R",15,1],["T",17,1],["Y",16,1],["U",32,1],["I",34,1],["O",31,1],["P",35,1],["[",33,1],["]",30,1],["\\",42,1.3]],
-	[["caps",57,1.7],["A",0,1],["S",1,1],["D",2,1],["F",3,1],["G",5,1],["H",4,1],["J",38,1],["K",40,1],["L",37,1],[";",41,1],["'",39,1],["return",36,2]],
-	[["shift",56,2.2],["Z",6,1],["X",7,1],["C",8,1],["V",9,1],["B",11,1],["N",45,1],["M",46,1],[",",43,1],[".",47,1],["/",44,1],["shift",60,2.5]],
-	[["fn",63,1],["ctrl",59,1],["opt",58,1],["cmd",55,1.2],["SPACE",49,4.3],["cmd",54,1.2],["opt",61,1],["←",123,1],["↑",126,1],["↓",125,1],["→",124,1]]
+	[["esc",53,1.5],["F1",122,1],["F2",120,1],["F3",99,1],["F4",118,1],["F5",96,1],["F6",97,1],["F7",98,1],["F8",100,1],["F9",101,1],["F10",109,1],["F11",103,1],["F12",111,1],["Touch ID",-1,1.5]],
+	[["`",50,1],["1",18,1],["2",19,1],["3",20,1],["4",21,1],["5",23,1],["6",22,1],["7",26,1],["8",28,1],["9",25,1],["0",29,1],["−",27,1],["=",24,1],["delete ⌫",51,2]],
+	[["tab ⇥",48,1.5],["Q",12,1],["W",13,1],["E",14,1],["R",15,1],["T",17,1],["Y",16,1],["U",32,1],["I",34,1],["O",31,1],["P",35,1],["[",33,1],["]",30,1],["\\",42,1.5]],
+	[["caps lock ⇪",57,1.75],["A",0,1],["S",1,1],["D",2,1],["F",3,1],["G",5,1],["H",4,1],["J",38,1],["K",40,1],["L",37,1],[";",41,1],["'",39,1],["return ↩",36,2.25]],
+	[["shift ⇧",56,2.25],["Z",6,1],["X",7,1],["C",8,1],["V",9,1],["B",11,1],["N",45,1],["M",46,1],[",",43,1],[".",47,1],["/",44,1],["shift ⇧",60,2.75]],
+	[["fn",63,1],["control ⌃",59,1],["option ⌥",58,1],["command ⌘",55,1.25],["space",49,5.5],["command ⌘",54,1.25],["option ⌥",61,1]]
 ]
+const STAT_ARROWS = [["←",123,12,1],["↑",126,13,0],["↓",125,13,1],["→",124,14,1]]
 
 static func key_name(code: int) -> String:
+	var modifiers = {55:"左 command ⌘",54:"右 command ⌘",58:"左 option ⌥",61:"右 option ⌥",56:"左 shift ⇧",60:"右 shift ⇧",59:"control ⌃"}
+	if modifiers.has(code): return modifiers[code]
 	for row_ in STAT_ROWS:
 		for key in row_:
 			if int(key[1]) == code: return str(key[0])
+	for key in STAT_ARROWS:
+		if int(key[1]) == code: return str(key[0])
 	return "键 %d" % code

@@ -262,11 +262,7 @@ func interact_nearby() -> void:
 	var target = people.nearest_interaction()
 	if target.has("plot"):
 		# Enter is contextual; the mouse watering tool does not prevent keyboard harvesting.
-		var care: bool = state.care_mode
-		state.care_mode = false
-		var result = state.act(int(target.plot))
-		state.care_mode = care
-		feedback(int(target.plot),result)
+		player_act(int(target.plot),true)
 	elif target.has("action"): on_action(str(target.action),0)
 	else: hud.show_toast("再靠近一点 · 农田、建筑、职工和阿麦都可以交互",2)
 
@@ -301,7 +297,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if hit:
 				if hit.collider.has_meta("plot"):
 					var index: int = int(hit.collider.get_meta("plot"))
-					feedback(index,state.act(index))
+					player_act(index)
 				elif hit.collider.has_meta("dog"):
 					pet()
 				elif hit.collider.has_meta("action"):
@@ -320,6 +316,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		hud.prop_hint = str(hit.collider.get_meta("hint","")) if hit else ""
 		if hit: hud.prop_anchor = hit.collider.global_position+Vector3(0,0.8,0)
 		Input.set_default_cursor_shape(Input.CURSOR_POINTING_HAND if hit else Input.CURSOR_ARROW)
+
+func player_act(index: int, ignore_care: bool = false) -> Dictionary:
+	var care: bool = state.care_mode
+	if ignore_care: state.care_mode = false
+	var result: Dictionary = state.act(index)
+	state.care_mode = care
+	var target: Vector3 = world.plot_position(index)
+	if result.get("ok",false) and people.player.position.distance_to(target) < 1.6:
+		people.player.interact_toward(target)
+	feedback(index,result)
+	return result
 
 func feedback(index: int, result: Dictionary) -> void:
 	if not result.get("ok",false):
@@ -491,8 +498,6 @@ func on_action(name_: String, value: int) -> void:
 
 func load_save() -> void:
 	var candidates = [save_path,save_path+".bak"]
-	if save_path == "user://valley-v6.json":
-		candidates.append_array(["user://valley-v5.json","user://valley-v5.json.bak","user://valley-v4.json","user://valley-v4.json.bak","user://valley-v3.json","user://valley-v3.json.bak","user://valley-v2.json","user://valley-v2.json.bak","user://valley-v1.json","user://valley-v1.json.bak"])
 	for path in candidates:
 		if not FileAccess.file_exists(path):
 			continue
@@ -795,6 +800,9 @@ func run_people_smoke(failures: Array[String]) -> void:
 	var stopped: Vector3 = people.player.position
 	await physics_frames(6)
 	if people.player.position.distance_to(stopped) > 0.02: failures.append("key release stops player")
+	var resting_phase: float = people.player.phase
+	await physics_frames(6)
+	if not is_equal_approx(people.player.phase,resting_phase): failures.append("idle animation has no sliding stride")
 	people.player.position = start
 	await smoke_key(KEY_RIGHT,true)
 	await smoke_key(KEY_DOWN,true)
@@ -869,6 +877,8 @@ func run_people_smoke(failures: Array[String]) -> void:
 		if state.total_harvests >= harvested_before+2: break
 	if state.total_harvests != harvested_before+2 or state.workers[0].harvests != 1 or state.workers[1].harvests != 1:
 		failures.append("workers physically reach and harvest their own targets: "+str(people.jobs))
+	await physics_frames(100)
+	if state.total_harvests != harvested_before+2: failures.append("deposit recovery never duplicates worker harvest reward")
 	if state.plots[14].crop != 3: failures.append("workers preserve flower layout")
 	state.toggle_worker(0,"active")
 	state.toggle_worker(1,"active")

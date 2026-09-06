@@ -2,13 +2,16 @@ class_name ValleyWorld
 extends Node3D
 ## One 3D world owns depth, shadows and animation; UI only projects world anchors.
 
+const Architecture = preload("res://scripts/architecture.gd")
 const Landscape = preload("res://scripts/landscape.gd")
 var landscape: Node3D
 const Art = preload("res://scripts/pixel_art.gd")
 const Layout = preload("res://scripts/keyboard_farm.gd")
 var pixel_sprites: Array[Sprite3D] = []
+var dog_facing: int = 4
+var dog_stride: float = 0.0
 var dog_sprite: Sprite3D
-var farmer_sprite: Sprite3D
+var baker: Sprite3D
 var space_water: MeshInstance3D
 var plot_nodes: Array[Node3D] = []
 var crop_nodes: Array[Node3D] = []
@@ -18,9 +21,9 @@ var quality_marks: Array[Label3D] = []
 var soils: Array[MeshInstance3D] = []
 var crop_stages: Array = []
 var dog: Node3D
-var dog_legs: Array[Node3D] = []
-var dog_tail: Node3D
 var wheel: Node3D
+var wheel_speed: float = 0.0
+var mill_drops: Array[MeshInstance3D] = []
 var mill_water: Node3D
 var warm_lights: Array[OmniLight3D] = []
 var lanterns: Array[MeshInstance3D] = []
@@ -124,7 +127,7 @@ func build() -> void:
 	for i in range(Layout.TOTAL_COUNT):
 		make_plot(i)
 	make_dog()
-	farmer_sprite = pixel_sprite(self,8,Vector3(-3.9,0.05,-2.9),1.35,true)
+	baker = pixel_sprite(self,8,Vector3(-3.9,0.05,-2.9),1.35,true)
 	pixel_sprite(self,14,Vector3(-7.1,0.06,3.9),1.5,true)
 	make_space_canal()
 	model("sign", self, Vector3(-3.0, 0.02, -2.7), 1.8, 0.6)
@@ -136,15 +139,6 @@ func pixel_sprite(parent: Node3D, index: int, pos: Vector3, width: float, charac
 	sprite.modulate = Color("9badca") if night else Color.WHITE
 	pixel_sprites.append(sprite)
 	return sprite
-
-func find_animation(node: Node) -> AnimationPlayer:
-	if node is AnimationPlayer:
-		return node
-	for child in node.get_children():
-		var found = find_animation(child)
-		if found:
-			return found
-	return null
 
 func lighting() -> void:
 	environment = WorldEnvironment.new()
@@ -197,19 +191,7 @@ func paths() -> void:
 		model("stone_smallA", self, Vector3(-6.95+rng.randf_range(-0.3,0.3),0.03,-2+i*0.62),0.45,rng.randf()*TAU)
 
 func roof(parent: Node3D, width: float, depth: float, y: float, color: Color) -> void:
-	var st = SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var points = [Vector3(-width/2,y,-depth/2),Vector3(width/2,y,-depth/2),Vector3(0,y+1.45,-depth/2),Vector3(-width/2,y,depth/2),Vector3(width/2,y,depth/2),Vector3(0,y+1.45,depth/2)]
-	for tri in [[0,2,1],[3,4,5],[0,3,5],[0,5,2],[2,5,4],[2,4,1],[0,1,4],[0,4,3]]:
-		for idx in tri:
-			st.add_vertex(points[idx])
-	st.generate_normals()
-	var mesh = MeshInstance3D.new()
-	mesh.mesh = st.commit()
-	var m = material(color).duplicate()
-	if m is StandardMaterial3D: m.cull_mode = BaseMaterial3D.CULL_DISABLED
-	mesh.material_override = m
-	parent.add_child(mesh)
+	Architecture.roof(self,parent,width,depth,y,color)
 
 func house(pos: Vector3, mill: bool) -> void:
 	var h = Node3D.new()
@@ -236,34 +218,46 @@ func house(pos: Vector3, mill: bool) -> void:
 	box(h,Vector3(-0.8,3.0,-0.3),Vector3(0.48,2.0,0.55),Color("9a826e"))
 	box(h,Vector3(-0.8,4.0,-0.3),Vector3(0.65,0.15,0.7),Color("796957"))
 	if not mill:
-		var awning = box(h,Vector3(-0.35,1.96,1.9),Vector3(2.45,0.13,1.3),Color("789887"))
-		awning.rotation.x = -0.18
-		for x in [-1.45,0.78]:
-			cylinder(h,Vector3(x,0.98,2.35),0.055,1.96,Color("775c42"),6)
+		Architecture.awning(self,h)
 		for i in range(3):
 			box(h,Vector3(-0.5,0.07+i*0.055,1.6+i*0.26),Vector3(1.3,0.14,0.7),Color("b7a07a"))
 		model("log",h,Vector3(-2,0,0),1.1)
+
+	Architecture.house(self,h,mill)
 
 func make_wheel() -> void:
 	wheel = Node3D.new()
 	add_child(wheel)
 	wheel.position = Vector3(9.2,1.08,-4.5)
-	for x in [-0.35,0.35]:
-		var torus = TorusMesh.new()
-		torus.inner_radius = 1.12
-		torus.outer_radius = 1.25
-		torus.rings = 16
-		torus.ring_segments = 6
-		var rim = shape(wheel,torus,Vector3(x,0,0),Color("6a4c36"))
-		rim.rotation.z = PI/2
-	for i in range(12):
-		var a: float = i*TAU/12
-		var paddle = box(wheel,Vector3(0,sin(a)*1.18,cos(a)*1.18),Vector3(0.95,0.12,0.48),Color("98764e"))
-		paddle.rotation.x = -a
-		var spoke = box(wheel,Vector3(0,sin(a)*0.62,cos(a)*0.62),Vector3(0.14,0.10,1.18),Color("725239"))
-		spoke.rotation.x = -a
-	var axle = cylinder(wheel,Vector3.ZERO,0.22,1.4,Color("584b3b"),10)
+	for x in [-0.37,0.37]:
+		for radius in [1.16,0.37]:
+			var torus = TorusMesh.new()
+			torus.inner_radius = radius-0.055
+			torus.outer_radius = radius+0.055
+			torus.rings = 32
+			torus.ring_segments = 6
+			var rim = shape(wheel,torus,Vector3(x,0,0),Color("76583c"))
+			rim.rotation.z = PI/2
+		for i in range(8):
+			var angle: float = i*TAU/8
+			Architecture.beam(self,wheel,Vector3(x,0,0),Vector3(x,sin(angle)*1.14,cos(angle)*1.14),0.10,Color("8e6b44"))
+			var bolt = cylinder(wheel,Vector3(x+signf(x)*0.045,sin(angle)*1.04,cos(angle)*1.04),0.045,0.04,Color("4b5045"),8)
+			bolt.rotation.z = PI/2
+	for i in range(16):
+		var angle: float = i*TAU/16
+		var paddle = box(wheel,Vector3(0,sin(angle)*1.16,cos(angle)*1.16),Vector3(0.89,0.085,0.30),Color("aa8051") if i%2 == 0 else Color("957147"))
+		paddle.rotation.x = -angle
+	var axle = cylinder(wheel,Vector3.ZERO,0.17,1.68,Color("4f544b"),16)
 	axle.rotation.z = PI/2
+	for x in [9.73]:
+		box(self,Vector3(x,0.49,-4.5),Vector3(0.20,0.98,0.25),Color("67523c"))
+		Architecture.beam(self,self,Vector3(x,0.1,-5.1),Vector3(x,0.94,-4.5),0.13,Color("67523c"))
+		Architecture.beam(self,self,Vector3(x,0.1,-3.9),Vector3(x,0.94,-4.5),0.13,Color("67523c"))
+		box(self,Vector3(x,0.09,-4.5),Vector3(0.6,0.18,1.5),Color("9c947b"))
+	for i in range(10):
+		var drop = ball(self,Vector3(9.2,0.2,-4.0),Vector3(0.035,0.10,0.035),Color("a8c9ba"))
+		drop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mill_drops.append(drop)
 	mill_water = Node3D.new()
 	add_child(mill_water)
 	for i in range(8):
@@ -392,8 +386,13 @@ func animate(delta: float, state: ValleyState, hovered: int) -> void:
 	landscape.animate(time,state)
 	if pixel_sprites.size() > 160:
 		pixel_sprites = pixel_sprites.filter(func(sprite): return is_instance_valid(sprite))
-	if state.watermill:
-		wheel.rotation.x -= delta * (0.9 if state.mill_batch > 0 else 0.15)
+	wheel_speed = move_toward(wheel_speed, (0.9 if state.mill_batch > 0 else 0.15) if state.watermill else 0.0,delta*0.45)
+	wheel.rotation.x -= delta*wheel_speed
+	for i in range(mill_drops.size()):
+		var t: float = fmod(time*1.15+i*0.1,1.0)
+		mill_drops[i].visible = wheel_speed > 0.1
+		mill_drops[i].position = Vector3(8.9+(i%4)*0.18,0.72-t*t*0.65,-3.62+t*0.16)
+		mill_drops[i].scale.y = 0.6+t
 	mill_water.visible = state.watermill
 	var preview: Array[int] = []
 	if hovered >= 0 and hovered < state.plot_count() and (state.plots[hovered].crop == 3 or (state.selected == 3 and not state.care_mode and state.plots[hovered].crop < 0)):
@@ -413,17 +412,18 @@ func animate(delta: float, state: ValleyState, hovered: int) -> void:
 	direction.y = 0
 	var moving: bool = direction.length()>0.15
 	if moving:
-		dog.position += direction.normalized()*minf(delta*1.5,direction.length())
+		var step: float = minf(delta*1.5,direction.length())
+		dog.position += direction.normalized()*step
+		dog_stride += step*6
 
 		dog.position.y = 0.04+absf(sin(time*9))*0.04
 	else:
 		dog.position.y = 0.04
-	for i in range(dog_legs.size()):
-		dog_legs[i].rotation.x = sin(time*10+i*PI)*0.35 if moving else 0.0
-	var facing: int = 6 if direction.x > 0 else 4
-	if absf(direction.z) > absf(direction.x)*1.4: facing = 0 if direction.z > 0 else 2
-	dog_sprite.region_rect = Art.region(facing+(int(time*6)%2 if moving else 0),true)
-	farmer_sprite.region_rect = Art.region(8+int(time*0.8)%2,true)
+	if moving:
+		dog_facing = 6 if direction.x > 0 else 4
+		if absf(direction.z) > absf(direction.x)*1.4: dog_facing = 0 if direction.z > 0 else 2
+	dog_sprite.region_rect = Art.region(dog_facing+(int(dog_stride)%2 if moving else 0),true)
+	baker.region_rect = Art.region(8+int(time*.8)%2,true)
 	if state.space_pulse > 0:
 		space_water.position.y = 0.2 + sin(time*25)*0.035
 	else:
@@ -445,6 +445,10 @@ func floating_text(pos: Vector3, text_: String, color: Color = Color("ffe6a7")) 
 	label.text = text_
 	label.font_size = 64
 	label.pixel_size = 0.008
+	# Keep reward text readable when inspecting characters at close camera zoom.
+	var camera: Camera3D = get_viewport().get_camera_3d()
+	var feedback_scale: float = clampf(camera.size/14.2,.25,1.0) if camera else 1.0
+	label.pixel_size *= feedback_scale
 	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	label.no_depth_test = true
 	label.outline_size = 9
@@ -453,7 +457,7 @@ func floating_text(pos: Vector3, text_: String, color: Color = Color("ffe6a7")) 
 	label.position = pos+Vector3(0,1.2,0)
 	add_child(label)
 	var tween = create_tween().set_parallel(true)
-	tween.tween_property(label,"position:y",label.position.y+1.3,1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(label,"position:y",label.position.y+1.3*feedback_scale,1.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tween.tween_property(label,"modulate:a",0.0,0.5).set_delay(0.8)
 	tween.chain().tween_callback(label.queue_free)
 

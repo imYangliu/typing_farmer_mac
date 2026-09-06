@@ -3,6 +3,8 @@ extends Node3D
 var world
 var hens: Array[Sprite3D] = []
 var smoke: Array[MeshInstance3D] = []
+var oven_glow: MeshInstance3D
+var oven_light: OmniLight3D
 var prep_table: Node3D
 var bread_display: Node3D
 var breakfast_garden: Node3D
@@ -161,11 +163,15 @@ func bridge() -> void:
 	deck.position = Vector3(x,0.05,3.6)
 	for i in range(13):
 		world.box(deck,Vector3(-1.95+i*0.325,0.10,0),Vector3(0.31,0.16,1.45),Color("8b6845"))
+		for side in [-1,1]: world.cylinder(deck,Vector3(-1.95+i*0.325,0.185,side*0.56),0.026,0.014,Color("5a5341"),8)
 	for side in [-1,1]:
 		world.box(deck,Vector3(0,0.03,side*0.54),Vector3(4.35,0.18,0.14),Color("715239"))
 		world.box(deck,Vector3(0,0.72,side*0.77),Vector3(4.25,0.11,0.10),Color("715239"))
 		for px in [-2.05,0,2.05]:
 			world.box(deck,Vector3(px,0.42,side*0.77),Vector3(0.12,0.9,0.12),Color("715239"))
+			world.box(deck,Vector3(px,0.91,side*0.77),Vector3(0.18,0.08,0.18),Color("aa8960"))
+		for section in [-1,1]:
+			world.Architecture.beam(world,deck,Vector3(section*0.1,0.27,side*0.77),Vector3(section*1.95,0.70,side*0.77),0.055,Color("806246"))
 
 func interactable(parent: Node3D, action_: String, description: String, size_: Vector3, pos: Vector3) -> void:
 	var body = StaticBody3D.new()
@@ -195,6 +201,17 @@ func well(pos: Vector3) -> void:
 	world.box(node,Vector3(0,1.88,0),Vector3(1.7,0.12,0.14),Color("715239"))
 	world.cylinder(node,Vector3(0.25,1.28,0),0.015,1.2,Color("b9a477"),6)
 	world.cylinder(node,Vector3(0.25,0.72,0),0.16,0.24,Color("8b6845"),8)
+	for i in range(14):
+		var angle: float = i*TAU/14
+		var coping = world.box(node,Vector3(sin(angle)*0.65,0.81,cos(angle)*0.65),Vector3(0.29,0.11,0.34),Color("ada386") if i%3 else Color("968e75"))
+		coping.rotation.y = angle
+	var spindle = world.cylinder(node,Vector3(0,1.45,0),0.085,1.65,Color("997647"),12)
+	spindle.rotation.z = PI/2
+	world.Architecture.beam(world,node,Vector3(0.92,1.45,0),Vector3(0.92,1.45,0.25),0.045,Color("5f604e"))
+	world.Architecture.beam(world,node,Vector3(0.92,1.45,0.25),Vector3(0.92,1.23,0.25),0.045,Color("5f604e"))
+	for height in [0.64,0.80]:
+		var band = TorusMesh.new(); band.inner_radius = 0.145; band.outer_radius = 0.17; band.rings = 12; band.ring_segments = 4
+		world.shape(node,band,Vector3(0.25,height,0),Color("525746"))
 	interactable(node,"water_all","水井 · 选择一块嫩苗照料",Vector3(1.8,1.6,1.5),Vector3(0,0.8,0))
 
 func workbench(pos: Vector3) -> void:
@@ -237,6 +254,7 @@ func coop(pos: Vector3) -> void:
 			var fence = world.model("fence_simple",self,pos+Vector3(x,0,0.95+j*0.8),0.58,PI/2)
 	for i in range(2):
 		var hen = world.pixel_sprite(self,12+i,pos+Vector3(-0.5+i*1.0,0.05,1.8),0.65,true)
+		hen.set_meta("origin",hen.position)
 		hens.append(hen)
 
 func entry_gate() -> void:
@@ -254,7 +272,7 @@ func chimney_smoke(pos: Vector3) -> void:
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	for i in range(4):
 		var puff = world.ball(self,pos,Vector3.ONE*0.28,Color.WHITE)
-		puff.material_override = material
+		puff.material_override = material.duplicate()
 		puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		puff.set_meta("origin",pos)
 		smoke.append(puff)
@@ -278,7 +296,7 @@ func bakery_workshop() -> void:
 	for i in range(2):
 		var sack = Art.bakery_sprite(flour_sacks,0,Vector3(8.3+i*0.65,0.05,-2.4),0.8)
 		world.pixel_sprites.append(sack)
-	customer = Art.bakery_sprite(self,2,Vector3(-7.65,0.05,3.0),1.05)
+	customer = Art.bakery_sprite(self,2,Vector3(-7.7,0.04,6.0),1.05)
 	world.pixel_sprites.append(customer)
 	breakfast_garden = Node3D.new()
 	add_child(breakfast_garden)
@@ -306,6 +324,16 @@ func bakery_workshop() -> void:
 	world.box(oven,Vector3(0,0.85,0.59),Vector3(0.76,0.52,0.06),Color("352b23"))
 	var embers = world.box(oven,Vector3(0,0.64,0.63),Vector3(0.60,0.10,0.04),Color("f7cb79"))
 	world.emissive(embers)
+	oven_glow = embers
+	oven_light = OmniLight3D.new()
+	oven_light.position = Vector3(0,0.8,0.82)
+	oven_light.light_color = Color("ffb05c")
+	oven_light.omni_range = 2.0
+	oven.add_child(oven_light)
+	for i in range(9):
+		var angle: float = i*PI/8
+		var brick = world.box(oven,Vector3(cos(angle)*0.43,0.83+sin(angle)*0.37,0.64),Vector3(0.19,0.14,0.18),Color("b38b63"))
+		brick.rotation.z = angle-PI/2
 	world.box(oven,Vector3(0,0.55,0.78),Vector3(1.4,0.12,0.5),Color("887d66"))
 
 func status_sign(pos: Vector3) -> Label3D:
@@ -326,6 +354,7 @@ func animate(time: float, state: ValleyState) -> void:
 	breakfast_garden.visible = state.bakery_stage >= 3
 	customer.visible = state.bakery_stage >= 2
 	oven.visible = state.bakery_stage >= 2
+	oven_light.light_energy = 0.65+sin(time*7.3)*0.07+sin(time*11.7)*0.035
 	flour_sacks.visible = state.watermill
 	bakery_sign.text = ["面包房 · 等待新麦","备料中 · 需要面粉","面包出炉了","花田早餐会"][state.bakery_stage]
 	mill_sign.text = "磨粉中 · %d 秒" % ceili(state.mill_remaining) if state.mill_batch > 0 else ""
@@ -333,17 +362,24 @@ func animate(time: float, state: ValleyState) -> void:
 		var visit: float = fmod(time,32.0)
 		# Enter along the side path, stop at the stall, then leave carrying bread.
 		var z: float = lerpf(6.0,-1.8,clampf(visit/12.0,0,1)) if visit < 16 else lerpf(-1.8,6.0,clampf((visit-16)/12.0,0,1))
-		customer.position = Vector3(-7.7,0.04+(absf(sin(time*7))*0.025 if visit < 12 or visit > 16 else 0.0),z)
+		customer.position = Vector3(-7.7,0.04,z)
 		customer.region_rect = Art.bakery_region(2 if visit < 16 else 3)
 
 	for i in range(hens.size()):
-		hens[i].position = Vector3(2.7+i+sin(time*0.37+i*2)*0.22,0.06,-4.0+cos(time*0.25+i)*0.28)
-		hens[i].region_rect = Art.region(12+int(time*2+i)%2,true)
+		var t: float = fmod(time+i*3.1,10.0)
+		var walking: bool = t < 2.0 or (t >= 6.0 and t < 8.0)
+		var stride: float = clampf(t/2,0,1) if t < 6 else 1.0-clampf((t-6)/2,0,1)
+		var origin: Vector3 = hens[i].get_meta("origin")
+		hens[i].position = origin+Vector3(stride*0.35,absf(sin(t*12))*0.016 if walking else 0,0)
+		hens[i].flip_h = t >= 6
+		hens[i].region_rect = Art.region(12+(int(t*6)%2 if walking else 0),true)
+		hens[i].rotation.z = sin(t*13)*0.065 if t > 3 and t < 4.5 else 0
 	for i in range(smoke.size()):
 		smoke[i].visible = state.bakery_stage >= 2
 		var t: float = fmod(time*0.17+i*0.25,1.0)
 		smoke[i].position = smoke[i].get_meta("origin")+Vector3(t*0.9,t*1.5,0)
 		smoke[i].scale = Vector3.ONE*(0.55+sin(t*PI)*0.8)
+		smoke[i].material_override.albedo_color.a = sin(t*PI)*0.10
 
 func recruit_board() -> void:
 	var board = Node3D.new()

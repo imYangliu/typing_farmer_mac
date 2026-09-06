@@ -714,7 +714,7 @@ func settings_panel(v: VBoxContainer) -> void:
 	v.add_child(button("窗口置顶",func(): action.emit("ontop",0)))
 	v.add_child(button("操作说明",func(): show_modal("help")))
 	v.add_child(button("保存并退出",func(): action.emit("quit",0)))
-	paragraph(v,"溪谷农场 · 4.7\n进度自动保存在本机；旧版农场存档保留。",13)
+	paragraph(v,"溪谷农场 · 4.7\n进度自动保存在本机，并保留有效备份。",13)
 
 func help_panel(v: VBoxContainer) -> void:
 	v.add_child(label("先收下第一份麦香吧。",25,gold))

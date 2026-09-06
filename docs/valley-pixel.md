@@ -1,5 +1,7 @@
 # 像素溪谷 · 4.1
 
+> 历史迭代记录：本文的测试数、存档格式与当时行为仅描述该次迭代。当前运行方式见 [README](../README.md)，素材与重生成见 [资产文档](assets/README.md)。历史存档迁移代码已移除。
+
 这一版采用原创像素精灵与 3D 场景结合的方向：以《星露谷物语》的农场可读性和《歧路旅人》的 HD-2D 空间层次作为视觉参考。当前已实现素材、显示与输入改造；它仍是三种作物、三章订单的小型可玩农场，并不具有上述商业游戏的内容体量。
 
 ## 直接运行
@@ -30,6 +32,6 @@
 
 ## 素材与授权
 
-三张 AI 素材由内置 `image_gen.imagegen` 工具生成，原图与透明通道原样复制。见 [完整生成提示词和文件路径](pixel-asset-prompts.md)。生成器未严格遵循等高分格，代码采用人工检查过的区域坐标。
+三张 AI 素材由内置 `image_gen.imagegen` 工具生成，原图与透明通道原样复制。见 [完整生成提示词和文件路径](assets/plants-characters-materials.md)。生成器未严格遵循等高分格，代码采用人工检查过的区域坐标。
 
 字体使用 [Fusion Pixel Font](https://github.com/TakWolf/fusion-pixel-font) 的 2026.09.01 版，OFL 及组件许可在 `game/assets/fonts/`。保留的 Kenney 3D 道具为 CC0。分发应用附带 `Contents/Resources/Licenses`。

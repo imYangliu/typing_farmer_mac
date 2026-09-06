@@ -1,5 +1,7 @@
 # 溪谷农场 4.6：键盘是家，溪谷是生活
 
+> 历史迭代记录：本文的测试数、存档格式与当时行为仅描述该次迭代。当前运行方式见 [README](../README.md)，素材与重生成见 [资产文档](assets/README.md)。历史存档迁移代码已移除。
+
 这次围绕三个需求调整：键盘农田占据更大的画面、加入农田之外的休闲入口、让工作时的按键积累成为可查看的记录。参考用户提供的 [《键盘农场》Steam 页面](https://store.steampowered.com/app/4364880/_/?l=schinese)，借鉴桌面陪伴和按键频率报告的方向，使用本项目自己的场景与玩法。
 
 ## 玩这一版
@@ -49,4 +51,4 @@
 ![溪谷旅行地图](valley-world-map.png)
 ![溪边小憩，试玩图鉴](valley-world-fishing.png)
 
-场景素材见 [生成提示词与工具记录](creek-retreat-prompt.md)。原生实现参考 Apple 的 [键盘状态查询](https://developer.apple.com/documentation/coregraphics/cgeventsource/keystate(_:key:)) 与 [修饰键事件](https://developer.apple.com/documentation/coregraphics/cgeventtype/flagschanged)。
+场景素材见 [生成提示词与工具记录](assets/creek.md)。原生实现参考 Apple 的 [键盘状态查询](https://developer.apple.com/documentation/coregraphics/cgeventsource/keystate(_:key:)) 与 [修饰键事件](https://developer.apple.com/documentation/coregraphics/cgeventtype/flagschanged)。

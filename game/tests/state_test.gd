@@ -126,7 +126,7 @@ func _init() -> void:
 	check(shop.sell_surplus() == 15 and shop.quality[0] == 0,"premium sell price doubles only premium quantity")
 	var saved = s.to_dict()
 	var roundtrip = State.new()
-	check(roundtrip.restore(JSON.parse_string(JSON.stringify(saved)),false),"v3 JSON roundtrip")
+	check(roundtrip.restore(JSON.parse_string(JSON.stringify(saved)),false),"current JSON roundtrip")
 	var same_plots: bool = true
 	for i in range(s.plots.size()):
 		same_plots = same_plots and roundtrip.plots[i].crop == s.plots[i].crop and is_equal_approx(roundtrip.plots[i].growth,s.plots[i].growth) and is_equal_approx(roundtrip.plots[i].flower_care,float(s.plots[i].get("flower_care",0)))
@@ -142,18 +142,15 @@ func _init() -> void:
 	broken = saved.duplicate(true)
 	broken.plots[1].flower_care = {"bad":true}
 	check(not roundtrip.restore(broken),"invalid flower exposure rejected")
-	var legacy = State.new().to_dict()
-	legacy.version = 2
-	legacy.order_index = 2
-	legacy.coins = 127
-	legacy.watermill = true
-	for field in ["bakery_stage","flowers_unlocked","order_choice","quality","flour","mill_batch","mill_remaining","care_charges","care_keys"]: legacy.erase(field)
-	check(roundtrip.restore(legacy,false) and roundtrip.coins == 127 and roundtrip.watermill and roundtrip.bakery_stage == 1 and roundtrip.order_choice == -1,"v2 migration retains economy and credits old bakery introduction")
-	legacy.version = 1
-	legacy.plots = legacy.plots.slice(0,18)
-	legacy.plots[6].crop = 1
-	legacy.plots[6].growth = 0.42
-	check(roundtrip.restore(legacy,false) and roundtrip.plots[10].crop == 1 and is_equal_approx(roundtrip.plots[10].growth,0.42),"v1 physical A mapping preserved")
+	for version in [1,2,3,4,5,7,6.5]:
+		var unsupported = saved.duplicate(true)
+		unsupported.version = version
+		before = roundtrip.coins
+		check(not roundtrip.restore(unsupported,false) and roundtrip.coins == before,"unsupported save version rejected atomically: "+str(version))
+	for field in saved:
+		var incomplete = saved.duplicate(true)
+		incomplete.erase(field)
+		check(not roundtrip.restore(incomplete,false),"incomplete current save rejected: "+field)
 	var away = State.new()
 	away.watermill = true
 	away.inventory = [6,0,0]
@@ -202,7 +199,7 @@ func _init() -> void:
 	check(not staff.worker_harvest(0,3).ok and not staff.worker_harvest(0,1).ok,"staff leaves flowers and immature plants alone")
 	staff.player_position = [3.2,6.4]
 	var staff_save = staff.to_dict()
-	check(roundtrip.restore(JSON.parse_string(JSON.stringify(staff_save)),false) and roundtrip.workers == staff.workers and roundtrip.player_position == staff.player_position,"v4 retains staff jobs and player position")
+	check(roundtrip.restore(JSON.parse_string(JSON.stringify(staff_save)),false) and roundtrip.workers == staff.workers and roundtrip.player_position == staff.player_position,"current save retains staff jobs and player position")
 	var corrupt_staff = staff_save.duplicate(true)
 	corrupt_staff.workers[1].hired = "yes"
 	before = roundtrip.coins
@@ -210,11 +207,6 @@ func _init() -> void:
 	corrupt_staff = staff_save.duplicate(true)
 	corrupt_staff.player_position[0] = INF
 	check(not roundtrip.restore(corrupt_staff),"non-finite player position rejected")
-	var v3 = staff_save.duplicate(true)
-	v3.version = 3
-	v3.erase("workers")
-	v3.erase("player_position")
-	check(roundtrip.restore(v3,false) and not roundtrip.workers[0].hired and roundtrip.coins == staff.coins and roundtrip.plots[3].crop == 3,"v3 migration preserves garden and money without hiring automatically")
 	test_statistics_and_fishing()
 	print("STATE TESTS: %d checks, %d failures" % [checks,failed])
 	quit(0 if failed == 0 else 1)
@@ -236,16 +228,11 @@ func test_statistics_and_fishing() -> void:
 	s.typing(500,49)
 	check(s.total_keys == 120 and s.statistics.lifetime["49"] == 500,"raw statistics independent of growth reward cap")
 	var restored = State.new()
-	check(restored.restore(JSON.parse_string(JSON.stringify(s.to_dict())),false) and restored.statistics.to_dict() == s.statistics.to_dict(),"v5 JSON round-trip preserves heatmap")
-	var legacy = s.to_dict()
-	legacy.version = 4
-	legacy.erase("statistics")
-	legacy.erase("fishing")
-	check(restored.restore(legacy,false) and restored.total_keys == 120 and restored.statistics.lifetime.is_empty(),"old total retained without fabricated key distribution")
+	check(restored.restore(JSON.parse_string(JSON.stringify(s.to_dict())),false) and restored.statistics.to_dict() == s.statistics.to_dict(),"current JSON round-trip preserves heatmap")
 	var broken = s.to_dict()
 	broken.statistics.days["2026-09-06"]["0"] = 999999
 	var before = restored.to_dict()
-	check(not restored.restore(broken,false) and restored.coins == before.coins and restored.statistics.lifetime.is_empty(),"inconsistent statistics reject whole save atomically")
+	check(not restored.restore(broken,false) and restored.coins == before.coins and restored.statistics.to_dict() == before.statistics,"inconsistent statistics reject whole save atomically")
 	broken = s.to_dict()
 	broken.statistics.lifetime["0"] = "text"
 	check(not restored.restore(broken,false),"malformed statistics rejected")
@@ -289,31 +276,34 @@ func test_statistics_and_fishing() -> void:
 	var roundtrip_ok: bool = restored.restore(JSON.parse_string(JSON.stringify(s.to_dict())),false)
 	for i in range(12): roundtrip_ok = roundtrip_ok and is_equal_approx(restored.fishing.records[i],fish.records[i])
 	check(roundtrip_ok and restored.fishing.collection == fish.collection and restored.fishing.phase == "idle","fish collection and sizes survive JSON round-trip")
-	var old_fishing = {"collection":[3,2,1,4],"best":0.8}
-	var migrated = FishingState.new()
-	check(migrated.restore(old_fishing) and migrated.collection.slice(0,4) == [3,2,1,4] and migrated.collection.slice(4).reduce(func(a,b): return a+b,0) == 0,"four-fish saves expand without losing or inventing catches")
-	check(migrated.records.reduce(func(a,b): return a+b,0) == 0,"legacy catches receive no fabricated size records")
-	check(not migrated.select_spot(-1) and not migrated.select_spot(3),"invalid fishing spot rejected")
-	migrated.spot = 2
-	migrated.night = false
-	check(3 not in migrated.candidates() and 11 not in migrated.candidates(),"moonlight species hidden in daytime")
-	migrated.night = true
-	check(3 in migrated.candidates() and 11 in migrated.candidates(),"night unlocks both moonlight species")
+	var pool = FishingState.new()
+	var incomplete_fish = pool.to_dict()
+	incomplete_fish.collection = [3,2,1,4]
+	check(not pool.restore(incomplete_fish),"four-entry fish collection rejected")
+	incomplete_fish = pool.to_dict()
+	incomplete_fish.erase("records")
+	check(not pool.restore(incomplete_fish),"missing fish length records rejected")
+	check(not pool.select_spot(-1) and not pool.select_spot(3),"invalid fishing spot rejected")
+	pool.spot = 2
+	pool.night = false
+	check(3 not in pool.candidates() and 11 not in pool.candidates(),"moonlight species hidden in daytime")
+	pool.night = true
+	check(3 in pool.candidates() and 11 in pool.candidates(),"night unlocks both moonlight species")
 	var seen: Dictionary = {}
 	for region in range(3):
 		for is_night in [false,true]:
-			migrated.spot = region
-			migrated.night = is_night
+			pool.spot = region
+			pool.night = is_night
 			for i in range(250):
-				migrated.phase = "idle"
-				migrated.cast()
-				seen[migrated.hooked] = true
+				pool.phase = "idle"
+				pool.cast()
+				seen[pool.hooked] = true
 	check(seen.size() == 12,"all twelve fish obtainable across three spots and day/night")
-	migrated.phase = "idle"
-	migrated.cast()
-	migrated.tick(4,true)
-	migrated.tick(5,true)
-	check(migrated.phase == "result" and migrated.last_catch.is_empty(),"missed bite expires without reward")
+	pool.phase = "idle"
+	pool.cast()
+	pool.tick(4,true)
+	pool.tick(5,true)
+	check(pool.phase == "result" and pool.last_catch.is_empty(),"missed bite expires without reward")
 	broken = s.to_dict()
 	broken.fishing.collection[0] = -1
 	check(not restored.restore(broken,false),"negative fish collection rejected")
@@ -332,9 +322,3 @@ func test_statistics_and_fishing() -> void:
 	broken = s.to_dict()
 	broken.music_enabled = "yes"
 	check(not restored.restore(broken,false),"invalid music enabled flag rejected")
-	var old_save = s.to_dict()
-	old_save.version = 5
-	old_save.fishing = old_fishing
-	old_save.erase("music_enabled")
-	old_save.erase("music_volume")
-	check(restored.restore(old_save,false) and not restored.music_enabled and restored.fishing.collection[3] == 4,"v5 save migration keeps old fish and starts music muted")

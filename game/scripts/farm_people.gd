@@ -1,6 +1,7 @@
 class_name FarmPeople
 extends Node3D
 signal harvested(index: int, result: Dictionary)
+const Harvest = preload("res://scripts/harvest_timing.gd")
 const Actor = preload("res://scripts/farm_actor.gd")
 const Navigation = preload("res://scripts/farm_navigation.gd")
 var world: ValleyWorld
@@ -27,7 +28,7 @@ func setup(scene: ValleyWorld, model: ValleyState) -> void:
 		person.setup(true,ValleyState.WORKERS[i].name)
 		person.position = Vector3(-2.8+i*1.2,0.04,-3.5)
 		workers.append(person)
-		jobs.append({"target":-1,"path":PackedVector2Array(),"wait":0.0,"work":0.0,"status":"等待成熟作物"})
+		jobs.append({"target":-1,"path":PackedVector2Array(),"wait":0.0,"work":0.0,"collected":false,"status":"等待成熟作物"})
 
 func step(delta: float, direction: Vector2, camera: Camera3D, blocked: bool) -> void:
 	var right: Vector3 = camera.global_basis.x
@@ -36,28 +37,35 @@ func step(delta: float, direction: Vector2, camera: Camera3D, blocked: bool) -> 
 	var down = Vector3(-right.z,0,right.x)
 	var intent: Vector3 = right*direction.x+down*direction.y
 	player.velocity = intent.normalized()*3.6 if not blocked and intent.length() > 0.01 else Vector3.ZERO
+	var player_before: Vector3 = player.position
 	player.move_and_slide()
 	player.position.y = navigation.ground_height(player.position)
-	player.animate_sprite(delta,direction if not blocked else Vector2.ZERO,world.night)
+	var traveled: Vector3 = (player.position-player_before)/maxf(delta,0.0001)
+	player.animate_sprite(delta,traveled)
+	player.appearance.set_night(world.night)
 	state.player_position = [player.position.x,player.position.z]
-	for i in range(2): worker_step(i,delta,right,down)
+	for i in range(2): worker_step(i,delta)
 	nearby = nearest_interaction() if not blocked else {}
 
-func worker_step(i: int, delta: float, right: Vector3, down: Vector3) -> void:
+func worker_step(i: int, delta: float) -> void:
 	var worker: FarmActor = workers[i]
 	var spec: Dictionary = state.workers[i]
 	var job: Dictionary = jobs[i]
+	var worker_before: Vector3 = worker.position
+	worker.work_progress = -1.0
 	worker.visible = spec.hired
+	worker.appearance.set_night(world.night)
 	worker.velocity = Vector3.ZERO
 	if not spec.hired or not spec.active:
 		job.target = -1
 		job.path = PackedVector2Array()
 		job.work = 0.0
 		job.status = "休息中" if spec.hired else "等待雇佣"
-		worker.animate_sprite(delta,Vector2.ZERO,world.night)
+		worker.animate_sprite(delta,Vector3.ZERO)
 		return
 	job.wait = maxf(0.0,job.wait-delta)
-	if job.target >= 0 and not state.ripe(int(job.target)):
+	# A picked plot may already be empty or reseeded; finish depositing without harvesting twice.
+	if job.target >= 0 and not job.collected and not state.ripe(int(job.target)):
 		job.target = -1
 		job.work = 0.0
 		job.path = PackedVector2Array()
@@ -72,6 +80,7 @@ func worker_step(i: int, delta: float, right: Vector3, down: Vector3) -> void:
 				best = plot
 		if best >= 0:
 			job.target = best
+			job.collected = false
 			job.path = navigation.path(worker.position,world.plot_position(best)+Vector3(0,0,0.4))
 			if job.path.is_empty(): job.target = -1
 		job.wait = 1.0
@@ -80,10 +89,14 @@ func worker_step(i: int, delta: float, right: Vector3, down: Vector3) -> void:
 		if worker.position.distance_to(target) < 0.9:
 			job.status = "收获 " + ValleyState.KEYS[int(job.target)]
 			job.work += delta
-			if job.work >= 1.1:
+			worker.work_progress = minf(job.work/Harvest.DURATION,1.0)
+			worker.work_direction = target-worker.position
+			if not job.collected and worker.work_progress >= Harvest.PICK:
 				var index: int = int(job.target)
 				var result = state.worker_harvest(i,index)
 				if result.ok: harvested.emit(index,result)
+				job.collected = true
+			if job.work >= Harvest.DURATION:
 				job.target = -1
 				job.work = 0.0
 				job.wait = 1.5
@@ -102,7 +115,8 @@ func worker_step(i: int, delta: float, right: Vector3, down: Vector3) -> void:
 				job.wait = 1.0
 	else: job.status = "等待成熟作物"
 	worker.position.y = navigation.ground_height(worker.position)
-	worker.animate_sprite(delta,Vector2(worker.velocity.dot(right),worker.velocity.dot(down)),world.night)
+	var traveled: Vector3 = (worker.position-worker_before)/maxf(delta,0.0001)
+	worker.animate_sprite(delta,traveled)
 
 func nearest_interaction() -> Dictionary:
 	var result: Dictionary = {}

@@ -2,6 +2,7 @@ class_name ValleyState
 extends RefCounted
 ## Rules are separate from the scene: actions never depend on animation timing.
 
+const SAVE_VERSION = 6
 const CROPS = [
 	{"id": "wheat", "name": "小麦", "cost": 0, "yield": 3, "price": 3, "time": 85.0, "color": Color("eabc55")},
 	{"id": "carrot", "name": "胡萝卜", "cost": 2, "yield": 2, "price": 9, "time": 125.0, "color": Color("f2954d")},
@@ -345,7 +346,7 @@ func worker_harvest(worker: int, plot: int) -> Dictionary:
 	return result
 
 func to_dict() -> Dictionary:
-	return {"version": 6, "music_enabled":music_enabled,"music_volume":music_volume, "statistics":statistics.to_dict(),"fishing":fishing.to_dict(), "workers":workers.duplicate(true),"player_position":player_position.duplicate(), "order_choice":order_choice,"bakery_stage":bakery_stage,"flowers_unlocked":flowers_unlocked,
+	return {"version": SAVE_VERSION, "music_enabled":music_enabled,"music_volume":music_volume, "statistics":statistics.to_dict(),"fishing":fishing.to_dict(), "workers":workers.duplicate(true),"player_position":player_position.duplicate(), "order_choice":order_choice,"bakery_stage":bakery_stage,"flowers_unlocked":flowers_unlocked,
 		"quality":quality.duplicate(),"flour":flour,"mill_batch":mill_batch,"mill_remaining":mill_remaining,"care_charges":care_charges,"care_keys":care_keys, "coins": coins, "inventory": inventory.duplicate(), "plots": plots.duplicate(true),
 		"selected": selected, "order_index": order_index, "watermill": watermill, "expanded": expanded,
 		"helper": helper, "sound": sound, "show_keys": show_keys, "total_keys": total_keys,
@@ -354,17 +355,20 @@ func to_dict() -> Dictionary:
 		"saved_at": Time.get_unix_time_from_system()}
 
 func restore(data: Dictionary, offline: bool = true) -> bool:
-	if not valid_number(data.get("version")) or not int(data.version) in [1,2,3,4,5,6] or not data.get("plots") is Array:
-		return false
-	if data.plots.size() != (18 if data.version == 1 else Layout.TOTAL_COUNT):
-		return false
-	var bags = data.get("inventory", [])
+	# Only the current schema is accepted. Backups recover interrupted writes, not older formats.
+	if not valid_number(data.get("version")) or data.version != SAVE_VERSION: return false
+	for key in ["inventory","quality","plots","workers","player_position","statistics","fishing"]:
+		if not data.has(key): return false
+	for key in ["watermill","expanded","helper","sound","show_keys","help_seen","flowers_unlocked","music_enabled"]:
+		if not data.get(key) is bool: return false
+	if not data.plots is Array or data.plots.size() != Layout.TOTAL_COUNT: return false
+	var bags = data.inventory
 	if not bags is Array or bags.size() != 3:
 		return false
 	# Validate the complete payload before mutating a running farm.
 	# Reject nonnumeric JSON fields before conversion; damaged saves must fall back cleanly.
 	for key in ["coins", "order_index", "selected", "elapsed", "focus_remaining", "saved_at", "total_keys", "total_harvests", "lifetime_coins", "focus_sessions","order_choice","bakery_stage","flour","mill_batch","mill_remaining","care_charges","care_keys"]:
-		if data.has(key) and not valid_number(data[key]):
+		if not valid_number(data.get(key)):
 			return false
 	for count in bags:
 		if not valid_number(count):
@@ -375,70 +379,59 @@ func restore(data: Dictionary, offline: bool = true) -> bool:
 		for key in ["crop", "growth", "watered_until", "care_after","flower_care"]:
 			if p.has(key) and not valid_number(p[key]):
 				return false
-		if int(p.crop) < -1 or int(p.crop) > (3 if int(data.version) >= 3 else 2):
+		if int(p.crop) < -1 or int(p.crop) > 3:
 			return false
-	var premium = data.get("quality",[0,0,0])
+	var premium = data.quality
 	if not premium is Array or premium.size() != 3: return false
 	for c in range(3):
 		if not valid_number(premium[c]) or float(premium[c]) < 0 or float(premium[c]) > float(bags[c]): return false
-	if int(data.get("order_choice",-1)) not in [-1,0,1]: return false
-	if int(data.get("mill_batch",0)) not in [0,1,3]: return false
-	if float(data.get("mill_remaining",0)) < 0 or float(data.get("mill_remaining",0)) > int(data.get("mill_batch",0))*15.0: return false
-	var staff = data.get("workers",[{"hired":false,"active":true,"replant":false,"harvests":0},{"hired":false,"active":true,"replant":false,"harvests":0}])
+	if int(data.order_choice) not in [-1,0,1]: return false
+	if int(data.mill_batch) not in [0,1,3]: return false
+	if float(data.mill_remaining) < 0 or float(data.mill_remaining) > int(data.mill_batch)*15.0: return false
+	var staff = data.workers
 	if not staff is Array or staff.size() != 2: return false
 	for person in staff:
 		if not person is Dictionary: return false
 		for key in ["hired","active","replant"]:
 			if not person.get(key) is bool: return false
 		if not valid_number(person.get("harvests")) or person.harvests < 0: return false
-	var location = data.get("player_position",[0.0,6.8])
+	var location = data.player_position
 	if not location is Array or location.size() != 2 or not valid_number(location[0]) or not valid_number(location[1]): return false
-	if not data.get("music_enabled",false) is bool or not valid_number(data.get("music_volume",0.2)): return false
-	if float(data.get("music_volume",0.2)) < 0 or float(data.get("music_volume",0.2)) > 1: return false
+	if not valid_number(data.get("music_volume")): return false
+	if float(data.music_volume) < 0 or float(data.music_volume) > 1: return false
 	var stats_candidate = Statistics.new()
 	var fishing_candidate = Fishing.new()
-	if not stats_candidate.restore(data.get("statistics",{})) or not fishing_candidate.restore(data.get("fishing",{})): return false
-	music_enabled = bool(data.get("music_enabled",false))
-	music_volume = float(data.get("music_volume",0.2))
+	if not stats_candidate.restore(data.statistics) or not fishing_candidate.restore(data.fishing): return false
+	music_enabled = bool(data.music_enabled)
+	music_volume = float(data.music_volume)
 	statistics = stats_candidate
 	fishing = fishing_candidate
 	workers = staff.duplicate(true)
 	for person in workers: person.harvests = clampi(int(person.harvests),0,999999999)
 	player_position = [clampf(float(location[0]),-13.5,17.5),clampf(float(location[1]),-10.5,12.5)]
-	coins = clampi(int(data.get("coins", 30)), 0, 9999999)
-	order_index = clampi(int(data.get("order_index", 0)), 0, 99999)
-	bakery_stage = clampi(int(data.get("bakery_stage",1 if order_index > 0 else 0)),0,3)
-	flowers_unlocked = bool(data.get("flowers_unlocked",bakery_stage > 0))
-	order_choice = int(data.get("order_choice",-1))
-	flour = clampi(int(data.get("flour",0)),0,999999)
-	mill_batch = int(data.get("mill_batch",0))
-	mill_remaining = float(data.get("mill_remaining",0))
-	care_charges = clampi(int(data.get("care_charges",3)),0,CARE_CAP)
-	care_keys = clampi(int(data.get("care_keys",0)),0,CARE_KEYS-1)
+	coins = clampi(int(data.coins), 0, 9999999)
+	order_index = clampi(int(data.order_index), 0, 99999)
+	bakery_stage = clampi(int(data.bakery_stage),0,3)
+	flowers_unlocked = bool(data.flowers_unlocked)
+	order_choice = int(data.order_choice)
+	flour = clampi(int(data.flour),0,999999)
+	mill_batch = int(data.mill_batch)
+	mill_remaining = float(data.mill_remaining)
+	care_charges = clampi(int(data.care_charges),0,CARE_CAP)
+	care_keys = clampi(int(data.care_keys),0,CARE_KEYS-1)
 	typing_charge = float(care_keys)/CARE_KEYS
-	selected = clampi(int(data.get("selected", 0)), 0, 3 if flowers_unlocked else unlocked_crops()-1)
+	selected = clampi(int(data.selected), 0, 3 if flowers_unlocked else unlocked_crops()-1)
 	for c in range(3):
 		inventory[c] = clampi(int(bags[c]), 0, 999999)
 		quality[c] = clampi(int(premium[c]),0,inventory[c])
 	for flag in ["watermill", "expanded", "helper", "sound", "show_keys", "help_seen"]:
-		set(flag, bool(data.get(flag, flag == "sound")))
-	if int(data.version) < 5: show_keys = true
+		set(flag, bool(data[flag]))
 	for stat in ["total_keys", "total_harvests", "lifetime_coins", "focus_sessions"]:
-		set(stat, clampi(int(data.get(stat, 0)), 0, 999999999))
-	elapsed = maxf(0.0, float(data.get("elapsed", 0.0)))
-	focus_remaining = clampf(float(data.get("focus_remaining", 0)), 0, 1500)
+		set(stat, clampi(int(data[stat]), 0, 999999999))
+	elapsed = maxf(0.0, float(data.elapsed))
+	focus_remaining = clampf(float(data.focus_remaining), 0, 1500)
 	focus_running = false # Returning to the app never silently starts a focus timer.
-	if data.version == 1:
-		var migrated: Array = []
-		for i in range(Layout.TOTAL_COUNT):
-			migrated.append({"crop": -1,"growth":0.0,"watered_until":0.0,"care_after":0.0})
-		for i in range(18):
-			var index: int = Layout.LABELS.find(Layout.LEGACY_LABELS[i])
-			migrated[index] = data.plots[i].duplicate()
-		plots = migrated
-		show_keys = true
-	else:
-		plots = data.plots.duplicate(true)
+	plots = data.plots.duplicate(true)
 	for p in plots:
 		p.crop = int(p.crop)
 		p.growth = clampf(float(p.get("growth", 0)), 0, 1)
@@ -446,7 +439,7 @@ func restore(data: Dictionary, offline: bool = true) -> bool:
 		p.care_after = clampf(float(p.get("care_after",0)),0,elapsed+24)
 		p.flower_care = clampf(float(p.get("flower_care",0)),0,1)
 	if offline:
-		var away: float = clampf(Time.get_unix_time_from_system() - float(data.get("saved_at", Time.get_unix_time_from_system())), 0, 3600)
+		var away: float = clampf(Time.get_unix_time_from_system() - float(data.saved_at), 0, 3600)
 		# Offline progress stops at ripe crops; it does not simulate endless income.
 		for i in range(plot_count()):
 			var p: Dictionary = plots[i]

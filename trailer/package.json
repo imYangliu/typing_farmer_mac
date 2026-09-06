@@ -1,0 +1,29 @@
+{
+  "name": "valley-farmer-trailer",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "studio": "remotion studio src/index.tsx",
+    "capture": "node scripts/capture.mjs",
+    "render": "remotion render src/index.tsx ValleyTeaser ../dist/trailer/valley-teaser-10s.mp4 --codec h264 --crf 17 --pixel-format yuv420p --concurrency 3",
+    "check": "tsc --noEmit",
+    "verify": "node scripts/verify.mjs",
+    "prepare:cinematic": "node scripts/prepare-cinematic.mjs",
+    "render:cinematic": "remotion render src/index.tsx ValleyCinematic ../dist/trailer/valley-cinematic-18s-v2.mp4 --codec h264 --crf 18 --pixel-format yuv420p --concurrency 3",
+    "verify:cinematic": "node scripts/verify.mjs cinematic"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.521",
+    "@remotion/media": "4.0.521",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "remotion": "4.0.521"
+  },
+  "devDependencies": {
+    "@ffmpeg-installer/ffmpeg": "1.1.0",
+    "@ffprobe-installer/ffprobe": "2.1.2",
+    "@types/react": "19.1.16",
+    "typescript": "5.9.3"
+  }
+}

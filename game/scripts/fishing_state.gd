@@ -1,6 +1,6 @@
 class_name FishingState
 extends RefCounted
-## Free catch-and-collect fishing. Preserve the first four species IDs from v5 saves.
+## Free catch-and-collect fishing with twelve species and per-species length records.
 const FISH = ["溪鳉","银鲫","金色鲤鱼","月光鳟","锦鲤","蓝鳃太阳鱼","虹鳟","大口鲈","鲶鱼","泥鳅","绿斑河豚","星河神仙鱼"]
 const SPOTS = ["芦苇浅滩","桥下深潭","水车湾"]
 const SPECIES = [
@@ -148,19 +148,19 @@ static func valid_number(value: Variant) -> bool:
 
 func restore(data: Variant) -> bool:
 	if not data is Dictionary: return false
-	var bag = data.get("collection",[0,0,0,0])
-	var record_ = data.get("best",0.0)
-	var lengths = data.get("records",[])
-	var location = data.get("spot",0)
-	if not bag is Array or bag.size() not in [4,FISH.size()]: return false
+	var bag = data.get("collection")
+	var record_ = data.get("best")
+	var lengths = data.get("records")
+	var location = data.get("spot")
+	if not bag is Array or bag.size() != FISH.size(): return false
 	for count in bag:
 		if not valid_number(count) or count < 0 or count > 999999999 or float(count) != floorf(float(count)): return false
 	if not valid_number(record_) or record_ < 0 or record_ > 1: return false
 	if not valid_number(location) or float(location) != floorf(float(location)) or int(location) not in [0,1,2]: return false
-	if not lengths is Array or lengths.size() not in [0,FISH.size()]: return false
+	if not lengths is Array or lengths.size() != FISH.size(): return false
 	for i in range(lengths.size()):
 		if not valid_number(lengths[i]) or lengths[i] < 0 or lengths[i] > SPECIES[i].size.y: return false
-		if lengths[i] > 0 and (i >= bag.size() or bag[i] == 0): return false
+		if lengths[i] > 0 and bag[i] == 0: return false
 	collection.fill(0)
 	records.fill(0.0)
 	for i in range(bag.size()): collection[i] = int(bag[i])

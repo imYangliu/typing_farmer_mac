@@ -60,7 +60,7 @@ func statistics_panel(v: VBoxContainer) -> void:
 			hud.show_modal("statistics"),period == i)
 		r.add_child(b)
 		period_buttons.append(b)
-	var legend = hud.label("浅色：少  →  深绿：多  ·  悬停查看次数与占比",15)
+	var legend = hud.label("MacBook · ANSI  /  浅色：少 → 深绿：多 · 悬停查看",15)
 	legend.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	legend.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	r.add_child(legend)
@@ -91,7 +91,7 @@ func statistics_panel(v: VBoxContainer) -> void:
 		bars.append(bar)
 	source_label = hud.label("",14)
 	v.add_child(source_label)
-	hud.paragraph(v,"只存本机按键累计与每日汇总，不保存文字或输入顺序。旧版只有总次数，按键分布从新版开始积累。游戏行走、快捷键与钓鱼操作不计入；这里不推测打字准确率。",14)
+	hud.paragraph(v,"只存本机按键累计与每日汇总，不保存文字或输入顺序。游戏行走、快捷键与钓鱼操作不计入；这里不推测打字准确率。",14)
 	refresh()
 
 func atlas_panel(v: VBoxContainer) -> void:
