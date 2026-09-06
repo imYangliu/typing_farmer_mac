@@ -11,7 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var viewModel: AppViewModel?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let store = PersistenceStore()
+        let store: PersistenceStore
+        if CommandLine.arguments.contains("--demo") {
+            store = PersistenceStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("typing-farmer-demo-\(UUID().uuidString)/state.json"))
+            try? store.save(AppPersistedState(gameState: SnapshotRenderer.snapshotGameState()))
+        } else { store = PersistenceStore() }
         let model = AppViewModel(store: store)
         viewModel = model
 
@@ -32,6 +36,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        viewModel?.flushForTermination()
+    }
+
     @objc private func toggleWindow(_ sender: AnyObject?) {
         windowController?.toggleWindow()
     }
@@ -45,7 +53,7 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         self.model = model
 
         let settings = model.windowSettings
-        let initialSize = NSSize(width: max(1040, settings.width), height: max(680, settings.height))
+        let initialSize = settings.isCompact ? NSSize(width: 572, height: 374) : NSSize(width: max(1040, settings.width), height: max(680, settings.height))
         let rect: NSRect
         if let x = settings.x, let y = settings.y {
             rect = NSRect(x: x, y: y, width: initialSize.width, height: initialSize.height)
@@ -55,7 +63,9 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
 
         let window = FarmPanel(
             contentRect: rect,
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            // All farm chrome is rendered in SwiftUI; a native titlebar obscures the
+            // scene on newer macOS versions even with fullSizeContentView.
+            styleMask: [.borderless, .resizable],
             backing: .buffered,
             defer: false
         )
@@ -67,7 +77,7 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.level = settings.isAlwaysOnTop ? .floating : .normal
-        window.minSize = NSSize(width: 1040, height: 680)
+        window.minSize = settings.isCompact ? NSSize(width: 520, height: 340) : NSSize(width: 1040, height: 680)
         window.standardWindowButton(.closeButton)?.isHidden = true
         window.standardWindowButton(.miniaturizeButton)?.isHidden = true
         window.standardWindowButton(.zoomButton)?.isHidden = true
@@ -75,10 +85,18 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
 
         super.init(window: window)
         window.delegate = self
+        NotificationCenter.default.addObserver(self, selector: #selector(showFarm), name: .typingFarmerShowFarm, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(applyPresentation), name: .typingFarmerPresentationChanged, object: nil)
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(applyWindowLevel),
             name: .typingFarmerAlwaysOnTopChanged,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applyMusicPreference),
+            name: .typingFarmerMusicSettingChanged,
             object: nil
         )
         NotificationCenter.default.addObserver(
@@ -117,7 +135,19 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         window?.orderFrontRegardless()
         window?.makeKeyAndOrderFront(sender)
         model.setWindowVisible(true)
-        backgroundMusicPlayer.play()
+        applyMusicPreference()
+    }
+
+    @objc private func showFarm() { showWindow(nil) }
+
+    @objc private func applyPresentation() {
+        guard let window else { return }
+        let compact = model.windowSettings.isCompact
+        window.minSize = compact ? NSSize(width: 520, height: 340) : NSSize(width: 1040, height: 680)
+        let size = compact ? NSSize(width: 572, height: 374) : NSSize(width: model.windowSettings.width, height: model.windowSettings.height)
+        let top = window.frame.maxY
+        window.setFrame(NSRect(x: window.frame.minX, y: top - size.height, width: size.width, height: size.height), display: true)
+        ensureWindowIsOnScreen()
     }
 
     @objc private func applyWindowLevel() {
@@ -149,23 +179,28 @@ final class FarmWindowController: NSWindowController, NSWindowDelegate {
         guard window?.isVisible == true else {
             return
         }
-        backgroundMusicPlayer.play()
-    }
-
-    func windowDidResignKey(_ notification: Notification) {
-        backgroundMusicPlayer.pause()
+        applyMusicPreference()
     }
 
     private func saveWindowFrame() {
         guard let frame = window?.frame else {
             return
         }
+        guard !model.windowSettings.isCompact else { return }
         model.updateWindowFrame(
             x: frame.origin.x,
             y: frame.origin.y,
             width: frame.width,
             height: frame.height
         )
+    }
+
+    @objc private func applyMusicPreference() {
+        if model.windowSettings.isMusicEnabled, window?.isVisible == true {
+            backgroundMusicPlayer.play()
+        } else {
+            backgroundMusicPlayer.pause()
+        }
     }
 
     private func ensureWindowIsOnScreen() {
@@ -318,7 +353,7 @@ final class BackgroundMusicPlayer {
         }
         didAttemptLoad = true
 
-        guard let url = Bundle.module.url(forResource: resourceName, withExtension: fileExtension) else {
+        guard let url = AppResources.bundle.url(forResource: resourceName, withExtension: fileExtension) else {
             NSLog("Typing Farmer BGM resource not found: \(resourceName).\(fileExtension)")
             return
         }

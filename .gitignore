@@ -1,5 +1,11 @@
 .build/
 .swiftpm/
 DerivedData/
+dist/
 *.xcuserstate
 .DS_Store
+.tools/
+game/.godot/
+game/build/
+*.tmp
+game/native/ValleyInputBridge

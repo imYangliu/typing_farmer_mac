@@ -11,10 +11,19 @@ final class AppViewModel: ObservableObject {
     @Published private(set) var permissionStatus: InputMonitor.PermissionStatus = .notAuthorized
     @Published private(set) var pomodoro: PomodoroTimerModel
     @Published private(set) var harvestAnimationEvents: [HarvestAnimationEvent] = []
+    @Published private(set) var lastFocusReward = 0
+    @Published private(set) var isBreak = false
+    @Published private(set) var currentDay = DateKey.key(for: Date())
+    @Published var isJournalPresented = false
+    @Published var journalTab = "集市"
+    @Published var isDecorating = false
+    @Published var selectedDecorationID: String?
+    @Published var activityMessage: String?
     @Published var newTaskTitle = ""
     @Published var selectedTab: AppTab = .farm
     @Published var lastError: String?
 
+    let isDemo = CommandLine.arguments.contains("--demo")
     let crops = CropDefinition.defaults
     let petDefinitions = PetDefinition.defaults
 
@@ -26,10 +35,15 @@ final class AppViewModel: ObservableObject {
     }
     private var timer: Timer?
     private var petHarvestTimer: Timer?
-    private var pendingPetHarvests: [UUID: String] = [:]
+    private var pomodoroLastTickAt: Date?
     private var nextPetHarvestAt: [UUID: Date] = [:]
-    private let petHarvestInterval: TimeInterval = 24
+    private var pendingInputEvents: [InputEvent] = []
+    private var inputFlushWorkItem: DispatchWorkItem?
+    private var saveWorkItem: DispatchWorkItem?
+    private var petHarvestInterval: TimeInterval { 24 - Double(state.progression.upgrades["pets", default: 0] * 3) }
     private let petHarvestCheckInterval: TimeInterval = 4
+    private let inputFlushInterval: TimeInterval = 0.08
+    private let saveThrottleInterval: TimeInterval = 1
 
     init(store: PersistenceStore) {
         self.store = store
@@ -38,18 +52,40 @@ final class AppViewModel: ObservableObject {
             state = loadedState.gameState
             windowSettings = loadedState.windowSettings
             pomodoro = PomodoroTimerModel(settings: loadedState.gameState.pomodoroSettings)
-        } catch {
-            state = .defaultState()
-            windowSettings = WindowSettings()
-            pomodoro = PomodoroTimerModel()
-            lastError = "读取存档失败，已使用默认农场。"
+        } catch let primaryError {
+            let recoveredState = try? store.loadLastKnownGood()
+            var didQuarantinePrimary = false
+            do {
+                didQuarantinePrimary = try store.quarantineCorruptPrimaryFile() != nil
+            } catch {
+                didQuarantinePrimary = false
+            }
+
+            if let recoveredState {
+                state = recoveredState.gameState
+                windowSettings = recoveredState.windowSettings
+                pomodoro = PomodoroTimerModel(settings: recoveredState.gameState.pomodoroSettings)
+                lastError = didQuarantinePrimary
+                    ? "存档损坏，已隔离原文件并恢复上一次有效进度。"
+                    : "存档损坏，已载入上一次有效进度；原文件无法隔离。"
+            } else {
+                state = .defaultState()
+                windowSettings = WindowSettings()
+                pomodoro = PomodoroTimerModel()
+                lastError = didQuarantinePrimary
+                    ? "存档损坏，已隔离原文件并创建新农场。"
+                    : "读取存档失败：\(primaryError.localizedDescription)"
+            }
         }
+        GameAudio.shared.isEnabled = windowSettings.isSoundEnabled
         schedulePetHarvestTimer()
     }
 
     deinit {
         timer?.invalidate()
         petHarvestTimer?.invalidate()
+        inputFlushWorkItem?.cancel()
+        saveWorkItem?.cancel()
     }
 
     var cropsByID: [String: CropDefinition] {
@@ -81,6 +117,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func startInputMonitoring() {
+        guard !isDemo else { return }
         permissionStatus = monitor.refreshPermissionStatus()
         guard permissionStatus == .authorized else {
             return
@@ -103,9 +140,20 @@ final class AppViewModel: ObservableObject {
         guard permissionStatus == .authorized else {
             return
         }
-        updateState { engine in
-            engine.apply(event)
-        }
+        pendingInputEvents.append(event)
+        scheduleInputFlush()
+    }
+
+    func tendPlot(keyID: String) {
+        var changed = false
+        updateState { changed = $0.tendPlot(keyID: keyID) }
+        if changed { GameAudio.shared.play("water") }
+    }
+
+    func setSoundEnabled(_ value: Bool) {
+        windowSettings.isSoundEnabled = value
+        GameAudio.shared.isEnabled = value
+        scheduleSave()
     }
 
     func harvest(keyID: String) {
@@ -122,8 +170,86 @@ final class AppViewModel: ObservableObject {
             }
         }
         if let animationEvent {
+            GameAudio.shared.play("harvest")
             appendHarvestEvents([animationEvent])
         }
+    }
+
+    var engine: FarmEngine { FarmEngine(state: state) }
+    var matureCount: Int { state.keyPlots.filter { $0.isMature(using: cropsByID) }.count }
+
+    func openJournal(_ tab: String = "集市") {
+        if windowSettings.isCompact { setCompact(false) }
+        NotificationCenter.default.post(name: .typingFarmerShowFarm, object: nil)
+        journalTab = tab
+        isJournalPresented = true
+    }
+
+    func demoGrowth() {
+        guard isDemo else { return }
+        updateState { engine in
+            for key in KeyboardLayout.allKeys { engine.apply(InputEvent(kind: .keyboard, count: 8, keyCode: key.keyCode)) }
+        }
+    }
+
+    func pricedCrop(_ crop: CropDefinition) -> CropDefinition {
+        var display = crop
+        display.sellPrice = engine.salePrice(for: crop)
+        return display
+    }
+
+    func harvestAll() {
+        var results: [HarvestResult] = []
+        updateState { results = $0.harvestAll() }
+        if !results.isEmpty { GameAudio.shared.play("harvest") }
+        appendHarvestEvents(results.map { HarvestAnimationEvent(keyID: $0.keyID, keyCode: $0.keyCode, coins: $0.coins, source: .player) })
+        announce(results.isEmpty ? "作物正在慢慢长大" : "收获 \(results.count) 块田地 · +\(results.reduce(0) { $0 + $1.coins }) 金币")
+    }
+
+    func plantAllEmpty() {
+        var count = 0
+        updateState { count = $0.plantEmptyPlots() }
+        announce("已为 \(count) 块空田播种\(selectedCrop?.displayName ?? "")")
+    }
+
+    func buyUpgrade(_ id: String) {
+        var success = false
+        updateState { success = $0.buyUpgrade(id: id) }
+        if success { announce("农场升级成功") }
+    }
+
+    func buyDecoration(_ id: String) {
+        var success = false
+        updateState { success = $0.buyDecoration(id: id) }
+        if success { announce("新装饰已摆进农场") }
+    }
+
+    func placeDecoration(slot: Int) {
+        updateState { _ = $0.placeDecoration(id: selectedDecorationID, slot: slot) }
+    }
+
+    func claimObjective(_ id: String, daily: Bool) {
+        var reward = 0
+        updateState { reward = $0.claimObjective(id: id, daily: daily) }
+        if reward > 0 { announce("目标达成 · +\(reward) 金币 · +20 经验") }
+    }
+
+    func announce(_ text: String) {
+        activityMessage = text
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+            if self?.activityMessage == text { self?.activityMessage = nil }
+        }
+    }
+
+    func setCompact(_ value: Bool) {
+        windowSettings.isCompact = value
+        scheduleSave()
+        NotificationCenter.default.post(name: .typingFarmerPresentationChanged, object: nil)
+    }
+
+    func setScene(_ scene: String) {
+        windowSettings.scene = scene
+        scheduleSave()
     }
 
     func plant(cropID: String, in keyID: String) {
@@ -171,53 +297,87 @@ final class AppViewModel: ObservableObject {
     }
 
     func setPomodoroDuration(_ minutes: Int) {
+        isBreak = false
+        pomodoroLastTickAt = nil
         pomodoro.setDurationMinutes(minutes)
         state.pomodoroSettings = PomodoroSettings(durationMinutes: pomodoro.durationMinutes)
-        save()
+        scheduleSave()
     }
 
     func startPomodoro() {
+        lastFocusReward = 0
         pomodoro.start()
+        pomodoroLastTickAt = Date()
         scheduleTimer()
     }
 
     func pausePomodoro() {
+        advancePomodoro(to: Date())
         pomodoro.pause()
+        pomodoroLastTickAt = nil
         timer?.invalidate()
         timer = nil
     }
 
+    func startBreak(minutes: Int) {
+        guard !pomodoro.isRunning else { return }
+        isBreak = true
+        pomodoro.setDurationMinutes(minutes)
+        pomodoro.start()
+        pomodoroLastTickAt = Date()
+        scheduleTimer()
+    }
+
     func resetPomodoro() {
-        pomodoro.reset()
+        isBreak = false
+        pomodoro.setDurationMinutes(state.pomodoroSettings.durationMinutes)
+        pomodoroLastTickAt = nil
         timer?.invalidate()
         timer = nil
     }
 
     func resetFarm() {
+        inputFlushWorkItem?.cancel()
+        inputFlushWorkItem = nil
+        pendingInputEvents = []
+        isBreak = false
+        timer?.invalidate()
+        timer = nil
         state = .defaultState()
         windowSettings = WindowSettings()
+        GameAudio.shared.isEnabled = windowSettings.isSoundEnabled
         pomodoro = PomodoroTimerModel()
+        pomodoroLastTickAt = nil
         harvestAnimationEvents = []
-        pendingPetHarvests = [:]
+        lastFocusReward = 0
         nextPetHarvestAt = [:]
         newTaskTitle = ""
         syncPetHarvestSchedule()
-        save()
+        saveImmediately()
+        NotificationCenter.default.post(name: .typingFarmerAlwaysOnTopChanged, object: nil)
+        NotificationCenter.default.post(name: .typingFarmerMusicSettingChanged, object: nil)
     }
 
     func quit() {
+        flushForTermination()
         NSApplication.shared.terminate(nil)
     }
 
     func setAlwaysOnTop(_ isAlwaysOnTop: Bool) {
         windowSettings.isAlwaysOnTop = isAlwaysOnTop
-        save()
+        scheduleSave()
         NotificationCenter.default.post(name: .typingFarmerAlwaysOnTopChanged, object: nil)
+    }
+
+    func setMusicEnabled(_ isMusicEnabled: Bool) {
+        windowSettings.isMusicEnabled = isMusicEnabled
+        scheduleSave()
+        NotificationCenter.default.post(name: .typingFarmerMusicSettingChanged, object: nil)
     }
 
     func setWindowVisible(_ isVisible: Bool) {
         windowSettings.isVisible = isVisible
-        save()
+        scheduleSave()
     }
 
     func updateWindowFrame(x: Double, y: Double, width: Double, height: Double) {
@@ -225,7 +385,7 @@ final class AppViewModel: ObservableObject {
         windowSettings.y = y
         windowSettings.width = width
         windowSettings.height = height
-        save()
+        scheduleSave()
     }
 
     private func scheduleTimer() {
@@ -236,16 +396,55 @@ final class AppViewModel: ObservableObject {
                     timer.invalidate()
                     return
                 }
-                let completed = self.pomodoro.advance(seconds: 1)
-                if completed > 0 {
+                if self.advancePomodoro(to: Date()) {
                     timer.invalidate()
                     self.timer = nil
-                    self.updateState { engine in
-                        engine.recordFocusSession()
-                    }
                 }
             }
         }
+        timer?.tolerance = 0.2
+    }
+
+    @discardableResult
+    private func advancePomodoro(to now: Date) -> Bool {
+        guard pomodoro.isRunning else {
+            pomodoroLastTickAt = nil
+            return false
+        }
+
+        guard let lastTick = pomodoroLastTickAt else {
+            pomodoroLastTickAt = now
+            return false
+        }
+
+        let elapsed = now.timeIntervalSince(lastTick)
+        guard elapsed >= 1 else {
+            if elapsed < 0 {
+                pomodoroLastTickAt = now
+            }
+            return false
+        }
+
+        let wholeSeconds = Int(elapsed)
+        pomodoroLastTickAt = lastTick.addingTimeInterval(Double(wholeSeconds))
+        guard pomodoro.advance(seconds: wholeSeconds) > 0 else {
+            return false
+        }
+
+        pomodoroLastTickAt = nil
+        if isBreak {
+            isBreak = false
+            pomodoro.setDurationMinutes(state.pomodoroSettings.durationMinutes)
+            announce("休息结束，准备好再开始一轮了吗？")
+            return true
+        }
+        var reward = 0
+        updateState { engine in
+            reward = engine.completeFocusSession(at: now)
+        }
+        lastFocusReward = reward
+        announce("专注完成 · +\(reward) 金币，记得休息一下")
+        return true
     }
 
     private func schedulePetHarvestTimer() {
@@ -261,37 +460,38 @@ final class AppViewModel: ObservableObject {
 
     private func syncPetHarvestSchedule(now: Date = Date()) {
         let adoptedIDs = Set(state.adoptedPets.map(\.id))
-        pendingPetHarvests = pendingPetHarvests.filter { adoptedIDs.contains($0.key) }
         nextPetHarvestAt = nextPetHarvestAt.filter { adoptedIDs.contains($0.key) }
 
         let stagger = state.adoptedPets.isEmpty
             ? 0
             : min(6, petHarvestInterval / Double(max(1, state.adoptedPets.count)))
         for (index, pet) in state.adoptedPets.enumerated() where nextPetHarvestAt[pet.id] == nil {
-            nextPetHarvestAt[pet.id] = now.addingTimeInterval(Double(index) * stagger)
+            nextPetHarvestAt[pet.id] = now.addingTimeInterval(petHarvestInterval + Double(index) * stagger)
         }
     }
 
     private func performPetHarvestChecks(now: Date = Date()) {
+        let day = DateKey.key(for: now)
+        if currentDay != day { currentDay = day }
+        let didCommitInputs = commitPendingInputs()
         syncPetHarvestSchedule(now: now)
-        let engine = FarmEngine(state: state, cropDefinitions: crops, petDefinitions: petDefinitions)
-        var claimedKeyIDs = Set(pendingPetHarvests.values)
+        var engine = FarmEngine(state: state, cropDefinitions: crops, petDefinitions: petDefinitions)
         var events: [HarvestAnimationEvent] = []
 
         for pet in state.adoptedPets {
-            guard pendingPetHarvests[pet.id] == nil,
-                  (nextPetHarvestAt[pet.id] ?? now) <= now,
+            guard (nextPetHarvestAt[pet.id] ?? now) <= now,
                   let definition = petDefinition(for: pet) else {
                 continue
             }
 
             nextPetHarvestAt[pet.id] = now.addingTimeInterval(petHarvestInterval)
-            guard let result = engine.firstMatureHarvestCandidate(excluding: claimedKeyIDs) else {
+            guard let result = engine.firstMatureHarvestCandidate(),
+                  engine.harvest(keyID: result.keyID) != nil else {
                 continue
             }
 
-            pendingPetHarvests[pet.id] = result.keyID
-            claimedKeyIDs.insert(result.keyID)
+            // Commit the reward in the domain model first. The animation is a
+            // visual consequence and may safely be skipped while the window is hidden.
             events.append(HarvestAnimationEvent(
                 keyID: result.keyID,
                 keyCode: result.keyCode,
@@ -304,20 +504,15 @@ final class AppViewModel: ObservableObject {
             ))
         }
 
+        guard !events.isEmpty else {
+            if didCommitInputs {
+                scheduleSave()
+            }
+            return
+        }
+        state = engine.state
+        scheduleSave()
         appendHarvestEvents(events)
-    }
-
-    func completePetHarvest(petID: UUID, keyID: String) -> Bool {
-        guard pendingPetHarvests[petID] == keyID else {
-            return false
-        }
-        pendingPetHarvests[petID] = nil
-
-        var didHarvest = false
-        updateState { engine in
-            didHarvest = engine.harvest(keyID: keyID) != nil
-        }
-        return didHarvest
     }
 
     private func appendHarvestEvents(_ events: [HarvestAnimationEvent]) {
@@ -328,14 +523,76 @@ final class AppViewModel: ObservableObject {
     }
 
     private func updateState(_ mutation: (inout FarmEngine) -> Void) {
+        commitPendingInputs()
         var engine = FarmEngine(state: state, cropDefinitions: crops, petDefinitions: petDefinitions)
         mutation(&engine)
         state = engine.state
         syncPetHarvestSchedule()
-        save()
+        scheduleSave()
     }
 
-    private func save() {
+    private func scheduleInputFlush() {
+        guard inputFlushWorkItem == nil else {
+            return
+        }
+
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else {
+                return
+            }
+            self.inputFlushWorkItem = nil
+            self.commitPendingInputs()
+            self.scheduleSave()
+        }
+        inputFlushWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + inputFlushInterval, execute: workItem)
+    }
+
+    @discardableResult
+    private func commitPendingInputs() -> Bool {
+        inputFlushWorkItem?.cancel()
+        inputFlushWorkItem = nil
+        guard !pendingInputEvents.isEmpty else {
+            return false
+        }
+
+        let events = pendingInputEvents
+        pendingInputEvents.removeAll(keepingCapacity: true)
+        var engine = FarmEngine(state: state, cropDefinitions: crops, petDefinitions: petDefinitions)
+        for event in events {
+            engine.apply(event)
+        }
+        state = engine.state
+        syncPetHarvestSchedule()
+        return true
+    }
+
+    private func scheduleSave() {
+        guard saveWorkItem == nil else {
+            return
+        }
+
+        // Throttle rather than debounce so continuous typing is checkpointed
+        // regularly without rewriting the full JSON file for every event.
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self else {
+                return
+            }
+            self.saveWorkItem = nil
+            self.saveImmediately()
+        }
+        saveWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + saveThrottleInterval, execute: workItem)
+    }
+
+    func flushForTermination() {
+        commitPendingInputs()
+        saveImmediately()
+    }
+
+    private func saveImmediately() {
+        saveWorkItem?.cancel()
+        saveWorkItem = nil
         do {
             try store.save(AppPersistedState(gameState: state, windowSettings: windowSettings))
             lastError = nil
@@ -346,7 +603,10 @@ final class AppViewModel: ObservableObject {
 }
 
 extension Notification.Name {
+    static let typingFarmerShowFarm = Notification.Name("typingFarmerShowFarm")
+    static let typingFarmerPresentationChanged = Notification.Name("typingFarmerPresentationChanged")
     static let typingFarmerAlwaysOnTopChanged = Notification.Name("typingFarmerAlwaysOnTopChanged")
+    static let typingFarmerMusicSettingChanged = Notification.Name("typingFarmerMusicSettingChanged")
     static let typingFarmerShowControlPanel = Notification.Name("typingFarmerShowControlPanel")
 }
 

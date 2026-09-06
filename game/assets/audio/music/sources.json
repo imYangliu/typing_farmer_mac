@@ -1,0 +1,30 @@
+{
+  "source": "User supplied local MP3 files on 2026-09-06; generator and model not supplied.",
+  "processing": "Copied byte-for-byte; no transcoding, trimming or normalization.",
+  "tracks": {
+    "day": {
+      "file": "day.mp3",
+      "original_filename": "Where_the_Valley_Breathes.mp3",
+      "sha256": "830f4e7e66256628f4dc40974aeb6edc9a485bfbe685256d8fcfa0e939c08ea4",
+      "bytes": 2663669
+    },
+    "night": {
+      "file": "night.mp3",
+      "original_filename": "Window_Panes_and_Valley_Air.mp3",
+      "sha256": "ceaccbdaac84d3bf582184ebe027f4203bfe6c54bf9298e9d61fc7513950eea4",
+      "bytes": 2653638
+    },
+    "bakery": {
+      "file": "bakery.mp3",
+      "original_filename": "Sunlight_Over_the_Wheat.mp3",
+      "sha256": "fa210f543e0d5e45e5d40d59e9145835ab2b0b9159ef3bf0bb07a7a9e0f28245",
+      "bytes": 2364619
+    },
+    "pond": {
+      "file": "pond.mp3",
+      "original_filename": "Sunlight_on_the_Ripples.mp3",
+      "sha256": "ed1ba23ebd3abada0bcda5a0e100edf2e8d4c2ac3201c99f12e81d3acd38f44c",
+      "bytes": 2358977
+    }
+  }
+}

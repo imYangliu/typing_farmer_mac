@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<rect x="24" y="24" width="976" height="976" rx="220" fill="#254d3c"/>
+<path d="M170 573 512 392 854 573 512 772Z" fill="#739754"/>
+<path d="M170 573 512 756V830L170 646Z" fill="#947152"/>
+<path d="M512 756 854 573V646L512 830Z" fill="#604f3b"/>
+<path d="M264 562 510 433 757 562 510 695Z" fill="#6e4c32"/>
+<g fill="none" stroke="#e8bb58" stroke-width="22" stroke-linecap="round"><path d="M405 548V303M513 601V327M620 548V284"/></g>
+<g fill="#edc76c"><ellipse cx="380" cy="337" rx="20" ry="46" transform="rotate(-32 380 337)"/><ellipse cx="430" cy="391" rx="20" ry="46" transform="rotate(32 430 391)"/><ellipse cx="489" cy="407" rx="20" ry="46" transform="rotate(-32 489 407)"/><ellipse cx="538" cy="457" rx="20" ry="46" transform="rotate(32 538 457)"/><ellipse cx="593" cy="342" rx="20" ry="46" transform="rotate(-32 593 342)"/><ellipse cx="645" cy="387" rx="20" ry="46" transform="rotate(32 645 387)"/></g>
+<path d="M366 544Q297 454 298 497Q302 547 366 562M658 529Q730 435 736 472Q722 531 658 548" fill="#94bc66"/>
+</svg>

@@ -1,6 +1,8 @@
 import Foundation
 
 public struct FarmEngine {
+    public static let focusSessionReward = 20
+
     public private(set) var state: GameState
     public let cropDefinitions: [CropDefinition]
     public let petDefinitions: [PetDefinition]
@@ -25,6 +27,26 @@ public struct FarmEngine {
         }
 
         recordStats(for: event, calendar: calendar)
+        let growth = event.count * (1 + state.progression.upgrades["growth", default: 0])
+        if event.kind == .mouse {
+            // Distribute clicks round-robin, skipping mature plots; never grow a whole field per click.
+            var remaining = growth
+            let count = state.keyPlots.count
+            guard count > 0 else { return }
+            var visited = 0
+            while remaining > 0 && visited < count {
+                let index = state.progression.mouseGrowthCursor % count
+                state.progression.mouseGrowthCursor = (index + 1) % count
+                visited += 1
+                guard let crop = cropsByID[state.keyPlots[index].cropID],
+                      state.unlockedCropIDs.contains(crop.id) else { continue }
+                let amount = min(remaining, max(0, crop.growRequirement - state.keyPlots[index].progress))
+                state.keyPlots[index].progress += amount
+                if amount > 0 { state.keyPlots[index].lastHitAt = event.timestamp }
+                remaining -= amount
+            }
+            return
+        }
 
         guard event.kind == .keyboard,
               let keyCode = event.keyCode,
@@ -39,22 +61,39 @@ public struct FarmEngine {
             return
         }
 
-        state.keyPlots[index].progress = min(crop.growRequirement, plot.progress + event.count)
+        state.keyPlots[index].progress = min(crop.growRequirement, plot.progress + growth)
         state.keyPlots[index].lastHitAt = event.timestamp
     }
 
+    /// Local care is a game action, not a keyboard event. It remains playable
+    /// without Accessibility access and never inflates input statistics.
     @discardableResult
-    public mutating func harvest(keyID: String) -> Int? {
+    public mutating func tendPlot(keyID: String, at date: Date = Date()) -> Bool {
+        guard let index = state.keyPlots.firstIndex(where: { $0.keyID == keyID }),
+              let crop = cropsByID[state.keyPlots[index].cropID],
+              state.unlockedCropIDs.contains(crop.id),
+              state.keyPlots[index].progress < crop.growRequirement else { return false }
+        state.keyPlots[index].progress = min(crop.growRequirement, state.keyPlots[index].progress + 3)
+        state.keyPlots[index].lastHitAt = date
+        return true
+    }
+
+    @discardableResult
+    public mutating func harvest(keyID: String, at date: Date = Date(), calendar: Calendar = .current) -> Int? {
         guard let index = state.keyPlots.firstIndex(where: { $0.keyID == keyID }),
               let crop = cropsByID[state.keyPlots[index].cropID],
               state.keyPlots[index].progress >= crop.growRequirement else {
             return nil
         }
 
-        state.coins += crop.sellPrice
+        let price = salePrice(for: crop)
+        state.coins += price
+        state.progression.experience += 10
+        state.progression.harvests[crop.id, default: 0] += 1
+        state.progression.dailyHarvests[DateKey.key(for: date, calendar: calendar), default: 0] += 1
         state.keyPlots[index].progress = 0
         state.keyPlots[index].cropID = state.selectedCropID
-        return crop.sellPrice
+        return price
     }
 
     @discardableResult
@@ -85,7 +124,7 @@ public struct FarmEngine {
             keyID: plot.keyID,
             keyCode: plot.keyCode,
             cropID: crop.id,
-            coins: crop.sellPrice
+            coins: salePrice(for: crop)
         )
     }
 
@@ -127,7 +166,8 @@ public struct FarmEngine {
     public mutating func plant(cropID: String, in keyID: String) -> Bool {
         guard state.unlockedCropIDs.contains(cropID),
               cropsByID[cropID] != nil,
-              let index = state.keyPlots.firstIndex(where: { $0.keyID == keyID }) else {
+              let index = state.keyPlots.firstIndex(where: { $0.keyID == keyID }),
+              state.keyPlots[index].progress == 0 else {
             return false
         }
 
@@ -167,9 +207,88 @@ public struct FarmEngine {
         state.dailyStats[key] = stats
     }
 
+    @discardableResult
+    public mutating func completeFocusSession(
+        at date: Date = Date(),
+        calendar: Calendar = .current,
+        rewardCoins: Int = FarmEngine.focusSessionReward
+    ) -> Int {
+        let reward = max(0, rewardCoins)
+        recordFocusSession(at: date, calendar: calendar)
+        state.coins += reward
+        return reward
+    }
+
     public func todayStats(now: Date = Date(), calendar: Calendar = .current) -> DailyStats {
         let key = DateKey.key(for: now, calendar: calendar)
         return state.dailyStats[key] ?? DailyStats(dateKey: key)
+    }
+
+    public func salePrice(for crop: CropDefinition) -> Int {
+        crop.sellPrice + crop.sellPrice * state.progression.upgrades["market", default: 0] / 10
+    }
+
+    @discardableResult
+    public mutating func harvestAll(at date: Date = Date()) -> [HarvestResult] {
+        let candidates = state.keyPlots.filter { $0.isMature(using: cropsByID) }
+        return candidates.compactMap { plot in
+            guard let coins = harvest(keyID: plot.keyID, at: date) else { return nil }
+            return HarvestResult(keyID: plot.keyID, keyCode: plot.keyCode, cropID: plot.cropID, coins: coins)
+        }
+    }
+
+    @discardableResult
+    public mutating func plantEmptyPlots() -> Int {
+        let empty = state.keyPlots.filter { $0.progress == 0 }
+        for plot in empty { _ = plant(cropID: state.selectedCropID, in: plot.keyID) }
+        return empty.count
+    }
+
+    @discardableResult
+    public mutating func buyUpgrade(id: String) -> Bool {
+        guard let upgrade = FarmUpgrade.all.first(where: { $0.id == id }) else { return false }
+        let level = state.progression.upgrades[id, default: 0]
+        let price = upgrade.price(level: level)
+        guard level < upgrade.maxLevel, state.coins >= price else { return false }
+        state.coins -= price
+        state.progression.upgrades[id] = level + 1
+        return true
+    }
+
+    @discardableResult
+    public mutating func buyDecoration(id: String) -> Bool {
+        guard let item = FarmDecoration.all.first(where: { $0.id == id }),
+              !state.progression.ownedDecorations.contains(id), state.coins >= item.price else { return false }
+        state.coins -= item.price
+        state.progression.ownedDecorations.insert(id)
+        if let slot = (0..<6).first(where: { state.progression.decorationSlots[String($0)] == nil }) {
+            state.progression.decorationSlots[String(slot)] = id
+        }
+        return true
+    }
+
+    @discardableResult
+    public mutating func placeDecoration(id: String?, slot: Int) -> Bool {
+        guard (0..<6).contains(slot) else { return false }
+        if let id {
+            guard state.progression.ownedDecorations.contains(id) else { return false }
+            // A purchased object has one placement; moving it frees its previous slot.
+            state.progression.decorationSlots = state.progression.decorationSlots.filter { $0.value != id }
+        }
+        state.progression.decorationSlots[String(slot)] = id
+        return true
+    }
+
+    @discardableResult
+    public mutating func claimObjective(id: String, daily: Bool, at date: Date = Date()) -> Int {
+        let objectives = daily ? dailyObjectives(at: date) : achievementObjectives
+        guard let objective = objectives.first(where: { $0.id == id }),
+              objective.complete, !objective.claimed else { return 0 }
+        if daily { state.progression.claimedDailyRewards.insert(id) }
+        else { state.progression.claimedAchievements.insert(id) }
+        state.coins += objective.reward
+        state.progression.experience += 20
+        return objective.reward
     }
 
     private mutating func recordStats(for event: InputEvent, calendar: Calendar) {
@@ -182,5 +301,16 @@ public struct FarmEngine {
             stats.mouseCount += event.count
         }
         state.dailyStats[key] = stats
+        if event.kind == .keyboard, let code = event.keyCode {
+            state.progression.keyCounts[String(code), default: 0] += event.count
+        }
+        var hours = state.progression.hourlyInputs[key] ?? Array(repeating: 0, count: 24)
+        if hours.count != 24 { hours = Array(repeating: 0, count: 24) }
+        hours[calendar.component(.hour, from: event.timestamp)] += event.count
+        state.progression.hourlyInputs[key] = hours
+        // Detailed hourly history is bounded; daily totals and collection progress remain permanent.
+        for old in state.progression.hourlyInputs.keys.sorted().dropLast(90) {
+            state.progression.hourlyInputs.removeValue(forKey: old)
+        }
     }
 }

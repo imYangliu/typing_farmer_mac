@@ -24,7 +24,7 @@ struct FarmSpriteLayer: NSViewRepresentable {
     var plots: [FarmSpritePlot]
     var pets: [FarmSpritePet]
     var harvestEvents: [HarvestAnimationEvent]
-    var onPetCollect: (UUID, String) -> Bool = { _, _ in true }
+    var coinDestination: CGPoint? = nil
 
     func makeCoordinator() -> Coordinator {
         Coordinator()
@@ -40,11 +40,11 @@ struct FarmSpriteLayer: NSViewRepresentable {
 
     func updateNSView(_ view: SKView, context: Context) {
         let scene = context.coordinator.scene
+        scene.coinDestination = coinDestination
         if scene.size != view.bounds.size {
             scene.size = view.bounds.size
             scene.layoutField()
         }
-        scene.onPetCollect = onPetCollect
         scene.updateFarm(plots: plots, pets: pets, harvestEvents: harvestEvents)
     }
 
@@ -54,6 +54,7 @@ struct FarmSpriteLayer: NSViewRepresentable {
 }
 
 fileprivate final class FarmSpriteScene: SKScene {
+    var coinDestination: CGPoint?
     private let fieldNode = SKNode()
     private let ambientNode = SKNode()
     private let highlightNode = SKNode()
@@ -73,8 +74,6 @@ fileprivate final class FarmSpriteScene: SKScene {
     private var currentPlots: [FarmSpritePlot] = []
     private var currentPets: [FarmSpritePet] = []
     private var petRenderStates: [UUID: PetRenderState] = [:]
-    var onPetCollect: (UUID, String) -> Bool = { _, _ in true }
-
     override init(size: CGSize) {
         super.init(size: size)
         scaleMode = .resizeFill
@@ -210,7 +209,7 @@ fileprivate final class FarmSpriteScene: SKScene {
                 },
                 .wait(forDuration: 0.32),
                 .run { [weak self] in
-                    guard let self, self.onPetCollect(source.petID, event.keyID) else {
+                    guard let self else {
                         return
                     }
                     self.emitCoinFlight(from: target, coins: event.coins)
@@ -234,7 +233,7 @@ fileprivate final class FarmSpriteScene: SKScene {
     }
 
     private func emitCoinFlight(from start: CGPoint, coins: Int) {
-        let hudTarget = CGPoint(x: size.width - 52, y: size.height + 24)
+        let hudTarget = coinDestination.map { scenePoint(from: $0) } ?? CGPoint(x: size.width - 52, y: size.height + 24)
         let coin = SKShapeNode(circleOfRadius: 11)
         coin.fillColor = NSColor(calibratedRed: 1.0, green: 0.73, blue: 0.18, alpha: 0.96)
         coin.strokeColor = NSColor(calibratedWhite: 1, alpha: 0.78)
@@ -552,8 +551,8 @@ fileprivate final class FarmSpriteScene: SKScene {
     }
 
     private func loadTexture(named name: String) -> SKTexture? {
-        let url = Bundle.module.url(forResource: name, withExtension: "png")
-            ?? Bundle.module.url(forResource: name, withExtension: "png", subdirectory: "Art")
+        let url = AppResources.bundle.url(forResource: name, withExtension: "png")
+            ?? AppResources.bundle.url(forResource: name, withExtension: "png", subdirectory: "Art")
         guard let url, let image = NSImage(contentsOf: url) else {
             return nil
         }

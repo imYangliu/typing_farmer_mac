@@ -6,8 +6,11 @@ public struct PomodoroTimerModel: Equatable, Sendable {
     public private(set) var isRunning: Bool
 
     public init(settings: PomodoroSettings = PomodoroSettings()) {
-        self.durationMinutes = settings.durationMinutes
-        self.remainingSeconds = settings.durationMinutes * 60
+        // Settings is publicly mutable, so restore its invariant even when a
+        // caller bypasses PomodoroSettings.init or decoded legacy data is bad.
+        let durationMinutes = PomodoroSettings(durationMinutes: settings.durationMinutes).durationMinutes
+        self.durationMinutes = durationMinutes
+        self.remainingSeconds = durationMinutes * 60
         self.isRunning = false
     }
 

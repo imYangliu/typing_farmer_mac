@@ -57,7 +57,11 @@ public extension CropDefinition {
         CropDefinition(id: "wheat", displayName: "小麦", growRequirement: 24, sellPrice: 8, unlockPrice: 0),
         CropDefinition(id: "tomato", displayName: "番茄", growRequirement: 45, sellPrice: 18, unlockPrice: 50),
         CropDefinition(id: "corn", displayName: "玉米", growRequirement: 75, sellPrice: 35, unlockPrice: 140),
-        CropDefinition(id: "strawberry", displayName: "草莓", growRequirement: 120, sellPrice: 65, unlockPrice: 320)
+        CropDefinition(id: "strawberry", displayName: "草莓", growRequirement: 120, sellPrice: 65, unlockPrice: 320),
+        CropDefinition(id: "carrot", displayName: "胡萝卜", growRequirement: 60, sellPrice: 32, unlockPrice: 480),
+        CropDefinition(id: "pumpkin", displayName: "南瓜", growRequirement: 180, sellPrice: 110, unlockPrice: 650),
+        CropDefinition(id: "sunflower", displayName: "向日葵", growRequirement: 150, sellPrice: 95, unlockPrice: 850),
+        CropDefinition(id: "eggplant", displayName: "茄子", growRequirement: 210, sellPrice: 150, unlockPrice: 1100)
     ]
 }
 
@@ -163,6 +167,29 @@ public struct KeyPlotState: Codable, Equatable, Identifiable, Sendable {
         self.cropID = cropID
         self.progress = max(0, progress)
         self.lastHitAt = lastHitAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case keyID
+        case keyCode
+        case keyLabel
+        case widthUnits
+        case cropID
+        case progress
+        case lastHitAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            keyID: try container.decode(String.self, forKey: .keyID),
+            keyCode: try container.decode(Int.self, forKey: .keyCode),
+            keyLabel: try container.decode(String.self, forKey: .keyLabel),
+            widthUnits: try container.decode(Double.self, forKey: .widthUnits),
+            cropID: try container.decode(String.self, forKey: .cropID),
+            progress: try container.decode(Int.self, forKey: .progress),
+            lastHitAt: try container.decodeIfPresent(Date.self, forKey: .lastHitAt)
+        )
     }
 
     public func isMature(using definitions: [String: CropDefinition]) -> Bool {
@@ -338,6 +365,23 @@ public struct DailyStats: Codable, Equatable, Sendable {
         self.focusSessions = max(0, focusSessions)
     }
 
+    enum CodingKeys: String, CodingKey {
+        case dateKey
+        case keyboardCount
+        case mouseCount
+        case focusSessions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            dateKey: try container.decode(String.self, forKey: .dateKey),
+            keyboardCount: try container.decode(Int.self, forKey: .keyboardCount),
+            mouseCount: try container.decode(Int.self, forKey: .mouseCount),
+            focusSessions: try container.decode(Int.self, forKey: .focusSessions)
+        )
+    }
+
     public var totalInput: Int {
         keyboardCount + mouseCount
     }
@@ -349,11 +393,21 @@ public struct PomodoroSettings: Codable, Equatable, Sendable {
     public init(durationMinutes: Int = 25) {
         self.durationMinutes = min(180, max(1, durationMinutes))
     }
+
+    enum CodingKeys: String, CodingKey {
+        case durationMinutes
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(durationMinutes: try container.decode(Int.self, forKey: .durationMinutes))
+    }
 }
 
 public struct GameState: Codable, Equatable, Sendable {
-    public static let currentVersion = 3
+    public static let currentVersion = 4
 
+    public var progression: FarmProgress
     public var version: Int
     public var coins: Int
     public var unlockedCropIDs: Set<String>
@@ -366,6 +420,7 @@ public struct GameState: Codable, Equatable, Sendable {
 
     public init(
         version: Int = GameState.currentVersion,
+        progression: FarmProgress = FarmProgress(),
         coins: Int = 0,
         unlockedCropIDs: Set<String> = ["wheat"],
         keyPlots: [KeyPlotState] = KeyboardLayout.defaultKeyPlots(),
@@ -376,6 +431,7 @@ public struct GameState: Codable, Equatable, Sendable {
         pomodoroSettings: PomodoroSettings = PomodoroSettings()
     ) {
         self.version = version
+        self.progression = progression
         self.coins = max(0, coins)
         self.unlockedCropIDs = unlockedCropIDs.isEmpty ? ["wheat"] : unlockedCropIDs
         self.keyPlots = GameState.normalizedKeyPlots(keyPlots)
@@ -393,7 +449,13 @@ public struct GameState: Codable, Equatable, Sendable {
     public static func normalizedKeyPlots(_ plots: [KeyPlotState]) -> [KeyPlotState] {
         // Persisted plots are keyed by hardware key code so layout changes can
         // rebuild labels and widths without losing per-key crop progress.
-        let existing = Dictionary(uniqueKeysWithValues: plots.map { ($0.keyCode, $0) })
+        // Keep the first persisted value for duplicate key codes. Malformed
+        // saves must not crash normalization or let a later duplicate silently
+        // replace the user's earlier progress.
+        var existing: [Int: KeyPlotState] = [:]
+        for plot in plots where existing[plot.keyCode] == nil {
+            existing[plot.keyCode] = plot
+        }
         return KeyboardLayout.allKeys.map { definition in
             if var plot = existing[definition.keyCode] {
                 plot.keyID = definition.keyID
@@ -412,6 +474,7 @@ public struct GameState: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case version
+        case progression
         case coins
         case unlockedCropIDs
         case keyPlots
@@ -432,6 +495,7 @@ public struct GameState: Codable, Equatable, Sendable {
         let decodedPets = try container.decodeIfPresent([PetState].self, forKey: .adoptedPets)
 
         version = GameState.currentVersion
+        progression = try container.decodeIfPresent(FarmProgress.self, forKey: .progression) ?? FarmProgress()
         coins = max(0, try container.decodeIfPresent(Int.self, forKey: .coins) ?? 0)
         unlockedCropIDs = decodedUnlocked.isEmpty ? ["wheat"] : decodedUnlocked
         selectedCropID = unlockedCropIDs.contains(decodedSelected) ? decodedSelected : "wheat"
@@ -450,6 +514,7 @@ public struct GameState: Codable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(version, forKey: .version)
+        try container.encode(progression, forKey: .progression)
         try container.encode(coins, forKey: .coins)
         try container.encode(unlockedCropIDs, forKey: .unlockedCropIDs)
         try container.encode(keyPlots, forKey: .keyPlots)
