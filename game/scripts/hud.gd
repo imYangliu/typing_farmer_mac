@@ -7,7 +7,7 @@ const Art = preload("res://scripts/village_art.gd")
 const UI = preload("res://scripts/storybook_ui.gd")
 var paint := UI.new()
 var dashboard: Control
-var medium_font: SystemFont
+var medium_font: Font
 const Pages = preload("res://scripts/valley_pages.gd")
 var board = preload("res://scripts/storybook_farm.gd").new()
 var pages = Pages.new()
@@ -257,11 +257,21 @@ func setup(model: ValleyState) -> void:
 	pages.hud = self
 	icon_sheet = load("res://assets/storybook/ui-icons.png")
 
-	body_font = SystemFont.new()
-	body_font.font_names = PackedStringArray(["PingFang SC", "Hiragino Sans GB", "sans-serif"])
-	medium_font = SystemFont.new()
-	medium_font.font_names = body_font.font_names
-	medium_font.font_weight = 600
+	if DisplayServer.get_name() == "headless":
+		# 无窗口的 macOS 构建机可能读不到系统字体，布局测试用仓库内的中文字形。
+		var bundled: FontFile = preload("res://assets/fonts/fusion-pixel-12px-proportional-zh_hans.ttf")
+		for font: FontFile in [bundled, UI.BRUSH]:
+			font.allow_system_fallback = false
+		body_font = bundled
+		medium_font = bundled
+	else:
+		var regular := SystemFont.new()
+		regular.font_names = PackedStringArray(["PingFang SC", "Hiragino Sans GB", "sans-serif"])
+		var medium := SystemFont.new()
+		medium.font_names = regular.font_names
+		medium.font_weight = 600
+		body_font = regular
+		medium_font = medium
 	root = Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
