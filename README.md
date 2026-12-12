@@ -1,5 +1,9 @@
 # 溪谷农场 · 绘本键盘农场
 
+[![溪谷农场宣传片，点击观看](docs/valley-storybook.jpg)](docs/valley-storybook.mp4)
+
+[观看 30 秒实机宣传片《阿麦把四季寄给你》](docs/valley-storybook.mp4) · [制作与复现](docs/assets/storybook-trailer.md)
+
 在 Mac 上打字，照料一座键盘农场。第一次打开，阿麦就捎来了两块成熟的麦田。敲 Q 或 W，或直接点手账里的麦子，就能收下第一份小麦。设置里随时可以翻看玩法说明。
 
 ![阿麦送来第一片麦田](docs/valley-welcome.jpg)

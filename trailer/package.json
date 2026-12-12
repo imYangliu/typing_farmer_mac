@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "render:storybook": "node scripts/storybook.mjs",
     "studio": "remotion studio src/index.tsx",
     "capture": "node scripts/capture.mjs",
     "render": "remotion render src/index.tsx ValleyTeaser ../dist/trailer/valley-teaser-10s.mp4 --codec h264 --crf 17 --pixel-format yuv420p --concurrency 3",

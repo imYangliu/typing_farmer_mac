@@ -1,4 +1,15 @@
-# 溪谷农场 · 10 秒预告样片
+# 溪谷农场 · 阿麦把四季寄给你
+
+[30 秒实机宣传片](../docs/valley-storybook.mp4)使用绘本版键盘农田、水车湾和四季邮局。在仓库根目录运行 `make setup` 与 `make test`，然后在本目录执行以下命令。
+
+```sh
+npm ci
+npm run render:storybook
+```
+
+导出目录为 `../dist/trailer/storybook/`。可传入已有的原始 AVI 跳过录制，例如 `npm run render:storybook -- /tmp/take.avi`。详见[镜头、音效和导出说明](../docs/assets/storybook-trailer.md)。
+
+## 早期版本 · 10 秒预告样片
 
 另有 **18 秒叙事版 v2**：工作桌开场、键帽长出麦苗的宣传插画、连续游戏镜头和独立标题片尾。原始 10 秒版继续保留。
 
