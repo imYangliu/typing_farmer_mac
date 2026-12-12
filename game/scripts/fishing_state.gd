@@ -42,9 +42,16 @@ func _init() -> void:
 	records.fill(0.0)
 
 func select_spot(index: int) -> bool:
-	if index < 0 or index >= SPOTS.size() or phase in ["waiting","bite","reeling"]: return false
+	if index < 0 or index >= SPOTS.size() or busy(): return false
 	spot = index
+	clear_result()
 	return true
+
+func clear_result() -> void:
+	if phase == "result":
+		phase = "idle"
+		last_catch.clear()
+		result = "点击水面抛竿"
 
 func candidates() -> Array[int]:
 	var result_: Array[int] = []
@@ -54,14 +61,27 @@ func candidates() -> Array[int]:
 		result_.append(i)
 	return result_
 
+func busy() -> bool:
+	return phase in ["waiting","bite","reeling"]
+
+func school() -> Vector2:
+	# 金色鱼群的位置随昼夜和钓点变化。空格与抛竿按钮也能瞄准它。
+	return ([Vector2(.66,.60), Vector2(.56,.64), Vector2(.72,.57)][spot]
+		+ (Vector2(-.07,.05) if night else Vector2.ZERO))
+
+func at_school() -> bool:
+	return ((aim - school()) * Vector2(1440,900) / Vector2(93,55)).length() <= 1.0
+
 func cast() -> bool:
-	if phase in ["waiting","bite","reeling"]: return false
+	if busy(): return false
 	var pool = candidates()
 	var weights: Array[float] = []
 	var total: float = 0
 	for fish in pool:
 		var weight: float = [12.0,7.0,3.0,1.8][SPECIES[fish].rarity]
 		weight *= 1.6 if SPECIES[fish].night == night else 0.55
+		# 鱼群只提高未收录鱼种的相对权重，稀有度和时段限制仍然有效。
+		if collection[fish] == 0 and at_school(): weight *= 2.0
 		weights.append(weight)
 		total += weight
 	var pick = rng.randf()*total

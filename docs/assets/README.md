@@ -2,7 +2,21 @@
 
 这里集中维护当前 Godot 版本使用的资源和完整提示词。图片记录包含首次生成和必要的后续编辑；音乐记录区分开发时的提示词草案与用户最终提供的音频。修改资源时先找到对应条目，保持资源文件名，并同步更新提示词和裁切参数。
 
-## 像素图片
+## 绘本主场景
+
+[草地、种植键帽和作物图集](storybook.md)用于默认键盘农田。字母、孔洞、作物和按键反馈在运行时绘制。
+
+[绘本动画的原图、完整提示词和切帧参数](storybook-motion.md)记录了阿麦、面包房门前的空地和三种作物的收获动作。[动画调研](animation-research.md)列出 Google 官方示例和开发者的实测经验。
+
+[绘本溪边与村庄](storybook-creek.md)记录三处钓点的昼夜画面、十二种鱼、农场夜景、村庄和建设图集，以及手册、抛竿和收获卡的联调步骤。
+
+[手账与木牌](storybook-ui.md)记录欢迎页插画、皮面手账、木牌、小物件、标题字体和九宫格裁切。包含打包应用的隔离试玩与截图方法。
+
+[四季邮局](storybook-post.md)记录 24 张明信片、12 件庭院摆件、四位来客的动作、风铃音色、详细提示词和隔离回放方法。
+
+## 早期像素图片
+
+以下保留旧场景的生成记录。当前绘本溪边使用上面的新背景和透明鱼图集。
 
 统一风格：温暖田园、固定斜俯视、可辨认的像素块、暖棕轮廓与橄榄绿/麦金色，最近邻采样。主体是键盘农田，水面、树木和装饰服务于主体。不要把文字、HUD、浮标或游戏反馈烘焙进背景。
 
@@ -16,18 +30,18 @@
 | [hud-icons.png](../../game/assets/pixel/hud-icons.png) | 16 个种子袋与 HUD 图标；1254×1254 | [HUD 提示词](hud.md) | `hud.gd: icon_texture` |
 | [player-walk.png](../../game/assets/pixel/player-walk.png) / [worker-walk.png](../../game/assets/pixel/worker-walk.png) | 玩家、职工各 16 帧，1024×1536 | [完整提示词](walking-animation.md) | `farmer_sprite.gd`、`walker.gdshader` |
 | [bakery.png](../../game/assets/pixel/bakery.png) | 面粉、面包与顾客姿态；1254×1254 | [面包房提示词](bakery.md) | `pixel_art.gd: bakery_region` |
-| [creek-retreat.png](../../game/assets/pixel/creek-retreat.png) | 溪边钓鱼背景；1672×941 | [溪边提示词](creek.md) | `fishing_view.gd` 的水面点击区、鱼线与浮标 |
-| [fish-atlas.png](../../game/assets/pixel/fish-atlas.png) | 12 种溪鱼，4 列 × 3 行；1448×1086 | [鱼类提示词](fish.md) | `fish_art.gd`、`fish_key.gdshader`；顺序见 `fishing_state.gd` |
+| [creek-retreat.png](../../game/assets/pixel/creek-retreat.png) | 溪边钓鱼背景；1672×941 | [溪边提示词](creek.md) | 旧版共用钓点背景 |
+| [fish-atlas.png](../../game/assets/pixel/fish-atlas.png) | 12 种溪鱼，4 列 × 3 行；1448×1086 | [鱼类提示词](fish.md) | 旧版使用 `fish_key.gdshader` 去底 |
 
 图片由内置 imagegen 生成，源 PNG 保持原样；角色与鱼的品红背景在运行时剔除。原人物参考图先尝试透明背景，但出现了不透明棋盘格；背景编辑记录保留在 `walkers.md`，参考原图放在 `references/`，当前四向图与完整提示词见 `walking-animation.md`。重生成不能保证逐像素复现；保持同一资源契约比强求模型重复输出更可靠。
 
-## 2D 人物与动作
+## 早期 2D 人物与动作
 
-当前人物已经统一回到 2D 精灵，素材、脚底对齐、四向切帧和收获反馈见 [2D 人物](2d-characters.md)。四向图片的完整生成提示词见 [步行动画](walking-animation.md)。
+早期散步视图使用 2D 精灵，素材、脚底对齐、四向切帧和收获反馈见 [2D 人物](2d-characters.md)。四向图片的完整生成提示词见 [步行动画](walking-animation.md)。
 
 ## 音乐、音效与其他资源
 
-README 内的宣传片、当前 2D 实机录像与压缩参数见 [README 视频](readme-videos.md)。
+README 内的早期宣传片、2D 实机录像与压缩参数见 [README 视频](readme-videos.md)。
 
 预告片的实际场景录像、原创键盘拟音、剪辑文案与生成命令见 [10 秒预告样片](trailer.md)。
 

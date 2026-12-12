@@ -18,6 +18,7 @@ const Statistics = preload("res://scripts/key_statistics.gd")
 const Fishing = preload("res://scripts/fishing_state.gd")
 var statistics = Statistics.new()
 var fishing = Fishing.new()
+var post := ValleyPost.new()
 const CARE_CAP = 5
 const CARE_KEYS = 120
 var neighbors: Array = []
@@ -59,6 +60,12 @@ var focus_sessions: int = 0
 var help_seen: bool = false
 var typing_charge: float = 0.0
 var input_cursor: int = 0
+# Typing flow replaces the disconnected Pomodoro timer: steady typing warms up the farm.
+var flow_meter: float = 0.0
+var flow_active: bool = false
+var auto_replant: bool = true
+var key_press_times: Array[float] = []
+var last_harvest_events: Array = []
 
 func _init() -> void:
 	for i in range(Layout.TOTAL_COUNT):
@@ -68,6 +75,7 @@ func _init() -> void:
 		neighbors.append(nearby)
 	for i in range(Layout.TOTAL_COUNT):
 		plots.append({"crop": -1, "growth": 0.0, "watered_until": 0.0, "care_after": 0.0})
+		key_press_times.append(-100.0)
 	# A first harvest teaches the loop immediately, without a wall of instructions.
 	for i in range(6):
 		plots[i].crop = 0
@@ -82,14 +90,14 @@ func plot_count() -> int:
 func order_offers() -> Array:
 	var chapter: int = mini(2,order_index)
 	var market = {"name": ["集市的新麦", "春日蔬菜篮", "丰收集市"][chapter], "from": "溪谷集市 · 赚取金币",
-		"description": "直接出售当季收成，积攒金币，按自己的计划建设农场。", "need": [[6,0,0],[3,4,0],[6,4,3]][chapter],
+		"description": "把收成交给集市，赚金币建设农场。", "need": [[6,0,0],[3,4,0],[6,4,3]][chapter],
 		"reward": [65,100,180][chapter], "flour": 0, "quality": 0, "unlock": "更多金币，建设由你决定"}
 	var stage: int = mini(2,bakery_stage)
 	var community = {"name": ["把花种在麦田旁", "面包房的第一炉", "花田早餐会"][stage], "from": "诺拉 · 一起建设面包房",
-		"description": ["送来新麦，我把花圃种苗送给你。花田照料的麦子，会成为这里的招牌。", "磨坊需要修复。把新麦磨成三袋面粉，我们就能开炉迎客。", "带来花圃陪伴长大的优质麦子和新鲜面粉，在店前摆一桌早餐吧。"][stage],
+		"description": ["送来新麦，我把花圃种苗送给你。花田照料的麦子，会成为这里的招牌。", "把新麦磨成三袋面粉，我们就能开炉迎客。", "带来花圃陪伴长大的优质麦子和新鲜面粉，在店前摆一桌早餐吧。"][stage],
 		"need": [[6,0,0],[0,0,0],[3,4,0]][stage], "reward": [35,75,120][stage], "flour": [0,3,2][stage], "quality": [0,0,2][stage],
 		"unlock": ["解锁花圃 · 店前搭起备料台", "面包店开张 · 烤炉、面包货架与客人", "开放店前早餐桌与花园"][stage]}
-	if bakery_stage >= 3: community.unlock = "早餐会持续营业 · 优质作物有了稳定去处"
+	if bakery_stage >= 3: community.unlock = "早餐会继续营业 · 供应新鲜食材"
 	return [market,community]
 
 func active_order() -> Dictionary:
@@ -193,7 +201,7 @@ func water(index: int) -> Dictionary:
 	plot.care_after = elapsed + 24.0
 	return {"ok": true, "kind": "water", "message": "照料 -1 · 生长 +18%，滋润 24 秒"}
 
-func harvest(index: int, by_helper: bool = false) -> Dictionary:
+func harvest(index: int, by_helper: bool = false, today := true) -> Dictionary:
 	if index < 0 or index >= plot_count() or plots[index].crop < 0 or plots[index].crop == 3 or plots[index].growth < 1.0:
 		return {"ok": false}
 	var crop_id: int = int(plots[index].crop)
@@ -203,14 +211,69 @@ func harvest(index: int, by_helper: bool = false) -> Dictionary:
 	quality[crop_id] += premium
 	total_harvests += 1
 	if not by_helper:
-		combo = mini(8, combo + 1) if elapsed - last_harvest < 3.0 else 1
+		if today: post.work(0, 1)
+		combo = mini(12, combo + 1) if elapsed - last_harvest < 3.5 else 1
 		last_harvest = elapsed
-	var bonus: int = 0 # Bulk and individual harvests have the same economy; quality rewards planning.
+	# Immediate coin feedback on harvest + real combo bonus keeps the core loop rewarding.
+	var base_bounty: int = [2, 4, 10][crop_id] * (2 if premium > 0 else 1)
+	var combo_bonus: int = 0 if by_helper or combo < 2 else mini(6, combo - 1)
+	var bonus: int = base_bounty + combo_bonus
 	coins += bonus
 	lifetime_coins += bonus
 	plots[index] = {"crop": -1, "growth": 0.0, "watered_until": 0.0, "care_after": 0.0}
-	return {"ok": true, "kind": "harvest", "crop": crop_id, "amount": crop.yield, "bonus": bonus,
-		"quality":premium, "message": "%s +%d%s" % [crop.name, crop.yield," · 优质 1" if premium else ""]}
+	return {"ok": true, "kind": "harvest", "crop": crop_id, "amount": crop.yield, "bonus": bonus, "combo_bonus": combo_bonus,
+		"quality": premium, "message": "%s +%d · +%d金%s" % [crop.name, crop.yield, bonus, " · 优质" if premium else ""]}
+
+func plant_all() -> Dictionary:
+	# Bulk-plant all empty plots with the selected crop (not flowers) to eliminate repetitive clicking.
+	if selected < 0 or selected >= 3 or selected >= unlocked_crops():
+		return {"ok": false, "planted": [], "message": "先选择一种已解锁的作物种子。"}
+	var planted: Array[int] = []
+	for i in range(plot_count()):
+		if plots[i].crop == -1:
+			var res := plant(i)
+			if res.ok:
+				planted.append(i)
+			else:
+				break
+	if planted.is_empty():
+		return {"ok": false, "planted": [], "message": "没有空田可播，或金币不足。"}
+	return {"ok": true, "kind": "plant_all", "planted": planted, "crop": selected, "message": "已为 %d 块空田播下%s" % [planted.size(), CROPS[selected].name]}
+
+func harvest_and_replant(index: int, by_helper: bool = false, today := true) -> Dictionary:
+	if not ripe(index):
+		return {"ok": false}
+	var old_crop: int = int(plots[index].crop)
+	var result := harvest(index, by_helper, today)
+	if result.ok and auto_replant:
+		var prev_selected := selected
+		selected = old_crop
+		var replant_res := plant(index)
+		selected = prev_selected
+		result.replanted = replant_res.ok
+	return result
+
+func claim_fish_reward(catch_info: Dictionary) -> Dictionary:
+	# Connect fishing into the farm economy: coins + a refreshing creek breeze for all plots.
+	if catch_info.is_empty():
+		return {"ok": false}
+	var fish_id: int = int(catch_info.get("fish", 0))
+	var rarity: int = int(Fishing.SPECIES[fish_id].rarity)
+	var reward: int = [8, 18, 40, 85][rarity]
+	if bool(catch_info.get("new", false)):
+		reward += 15
+	elif bool(catch_info.get("record", false)):
+		reward += 8
+	coins += reward
+	lifetime_coins += reward
+	for i in range(plot_count()):
+		advance_plot(i, 0.15)
+	return {"ok": true, "coins": reward, "message": "渔获 +%d 金币 · 溪风滋润全田 +15%%" % reward}
+
+func drain_harvest_events() -> Array:
+	var events := last_harvest_events.duplicate()
+	last_harvest_events.clear()
+	return events
 
 func act(index: int) -> Dictionary:
 	if index < 0 or index >= plot_count():
@@ -231,12 +294,18 @@ func tick(delta: float) -> void:
 	delta = clampf(delta, 0.0, 5.0)
 	elapsed += delta
 	space_pulse = maxf(0.0, space_pulse - delta)
+	# Typing flow gently cools down when idle, rewarding rhythmic work sessions.
+	if flow_meter > 0.0:
+		flow_meter = maxf(0.0, flow_meter - delta * (0.045 if flow_active else 0.06))
+		if flow_active and flow_meter <= 0.15:
+			flow_active = false
 	advance_mill(delta)
+	var friend_growth := post.friendship_bonus() * .01
 	for i in range(plot_count()):
 		var p: Dictionary = plots[i]
 		if p.crop < 0 or p.growth >= 1.0:
 			continue
-		var speed: float = 1.0 + (0.55 if p.watered_until > elapsed else 0.0) + (0.45 if watermill else 0.0)
+		var speed: float = 1.0 + friend_growth + (0.55 if p.watered_until > elapsed else 0.0) + (0.45 if watermill else 0.0) + (0.50 if flow_active else 0.0)
 		advance_plot(i,delta * speed / float(CROPS[p.crop].time))
 	if focus_running:
 		focus_remaining = maxf(0.0, focus_remaining - delta)
@@ -246,10 +315,17 @@ func tick(delta: float) -> void:
 			coins += 25
 			lifetime_coins += 25
 
-func typing(count: int, mac_code: int = -1, record_stats: bool = true) -> int:
-	if record_stats: statistics.record(mac_code,count)
+func typing(count: int, mac_code: int = -1, record_stats: bool = true, previous_day_keys := 0) -> int:
+	# 桌面批次在输入层按日去重。旧键仍照常种田，不计入新一天的信件。
+	if record_stats:
+		statistics.record(mac_code,count)
+		post.work(count, 0)
 	count = clampi(count, 0, 120)
 	total_keys += count
+	if count > 0:
+		flow_meter = minf(1.0, flow_meter + count * 0.025)
+		if flow_meter >= 0.85:
+			flow_active = true
 	if care_charges < CARE_CAP:
 		care_keys += count
 		while care_keys >= CARE_KEYS and care_charges < CARE_CAP:
@@ -262,29 +338,44 @@ func typing(count: int, mac_code: int = -1, record_stats: bool = true) -> int:
 	if key_index >= 0:
 		last_key_index = key_index
 		last_key_at = elapsed
+		if key_index < key_press_times.size():
+			key_press_times[key_index] = elapsed
 	if mac_code == Layout.SPACE_CODE:
 		space_pulse = 0.7
+	var flow_mult: float = 1.45 if flow_active else 1.0
 	for k in range(count):
 		if mac_code == Layout.SPACE_CODE:
-			# Space irrigates the whole farm. Rare keys still grow naturally too.
-			for i in range(plot_count()): advance_plot(i,0.002)
+			# Space irrigates the whole farm with a visible surge.
+			for i in range(plot_count()): advance_plot(i, 0.012 * flow_mult)
 			continue
-		if key_index >= 0 and key_index < plot_count() and plots[key_index].crop >= 0 and plots[key_index].growth < 1.0:
-			advance_plot(key_index,0.022)
-			target = key_index
-			# A little shared growth makes uneven typing useful to the whole farm.
-			for i in range(plot_count()): advance_plot(i,0.0002)
-		else:
-			for step in range(plot_count()):
-				var i: int = (input_cursor + step) % plot_count()
-				if plots[i].crop >= 0 and plots[i].growth < 1.0:
-					advance_plot(i,0.012)
-					input_cursor = (i + 1) % plot_count()
-					target = i
-					break
+		if key_index >= 0 and key_index < plot_count():
+			# Pressing a ripe key directly harvests and auto-replants it for effortless flow.
+			if ripe(key_index):
+				var res := harvest_and_replant(key_index, false, k >= previous_day_keys)
+				if res.ok:
+					res["index"] = key_index
+					last_harvest_events.append(res)
+				target = key_index
+				continue
+			if plots[key_index].crop >= 0 and plots[key_index].crop < 3 and plots[key_index].growth < 1.0:
+				advance_plot(key_index, 0.045 * flow_mult)
+				target = key_index
+				# A little shared growth makes uneven typing useful to the whole farm.
+				for i in range(plot_count()): advance_plot(i, 0.0005 * flow_mult)
+				continue
+		# Non-plot keys or empty/flower keys nourish the next growing plot round-robin.
+		for step in range(plot_count()):
+			var i: int = (input_cursor + step) % plot_count()
+			if plots[i].crop >= 0 and plots[i].crop < 3 and plots[i].growth < 1.0:
+				advance_plot(i, 0.024 * flow_mult)
+				input_cursor = (i + 1) % plot_count()
+				target = i
+				break
 	return target
 
-func sell_surplus() -> int:
+func surplus_quote() -> Dictionary:
+	# 仓库的预览与实际成交使用同一批预留规则，避免边看仓库边收获时算错。
+	var sale := {"coins": 0, "count": 0, "units": [], "premium": []}
 	# Reserve the active order automatically so selling cannot erase its progress.
 	var order = active_order()
 	var need: Array = order.need.duplicate()
@@ -295,8 +386,18 @@ func sell_surplus() -> int:
 		var spare: int = maxi(0, int(inventory[c]) - int(need[c]))
 		var premium_spare: int = mini(spare,maxi(0,int(quality[c])-(int(order.quality) if c == 0 else 0)))
 		earned += (spare+premium_spare) * int(CROPS[c].price)
-		inventory[c] -= spare
-		quality[c] -= premium_spare
+		sale.count += spare
+		sale.units.append(spare)
+		sale.premium.append(premium_spare)
+	sale.coins = earned
+	return sale
+
+func sell_surplus() -> int:
+	var sale := surplus_quote()
+	var earned: int = sale.coins
+	for c in range(3):
+		inventory[c] -= sale.units[c]
+		quality[c] -= sale.premium[c]
 	coins += earned
 	lifetime_coins += earned
 	return earned
@@ -345,8 +446,40 @@ func worker_harvest(worker: int, plot: int) -> Dictionary:
 			selected = previous
 	return result
 
+func treat_guest(crop: int) -> bool:
+	# 只分享仓库可出售的余粮，已接受的委托、优质麦和待磨的面粉优先。
+	var guest := post.guest()
+	if guest < 0 or post.treated >= 0 or crop < 0 or crop > 2: return false
+	if post.bonds[guest] >= ValleyPost.LEVELS.back() or surplus_quote().units[crop] <= 0: return false
+	consume_crop(crop,1)
+	post.treated = guest
+	var points := 2 if crop == ValleyPost.FAVORITES[guest] else 1
+	post.bonds[guest] = mini(ValleyPost.LEVELS.back(),post.bonds[guest]+points)
+	return true
+
+func place_souvenir(id: int) -> bool:
+	# 制作与摆放在同一笔操作中完成。换回已制作的摆件不再扣材料。
+	if not post.can_place(id, coins): return false
+	if not post.has_gift(id):
+		coins -= ValleyPost.PRICE[id%3]
+		post.leaves -= ValleyPost.COST[id%3]
+		post.owned |= 1 << id
+	post.placed = id
+	return true
+
+func rain_for_leaves() -> bool:
+	# 集齐摆件后金叶仍可用来灌溉，空田或全熟时不消耗。
+	if post.leaves < 2: return false
+	var watered := false
+	for i in plot_count():
+		if plots[i].crop in [0, 1, 2] and plots[i].growth < 1.0:
+			advance_plot(i, .35)
+			watered = true
+	if watered: post.leaves -= 2
+	return watered
+
 func to_dict() -> Dictionary:
-	return {"version": SAVE_VERSION, "music_enabled":music_enabled,"music_volume":music_volume, "statistics":statistics.to_dict(),"fishing":fishing.to_dict(), "workers":workers.duplicate(true),"player_position":player_position.duplicate(), "order_choice":order_choice,"bakery_stage":bakery_stage,"flowers_unlocked":flowers_unlocked,
+	return {"version": SAVE_VERSION, "post":post.to_dict(), "music_enabled":music_enabled,"music_volume":music_volume, "statistics":statistics.to_dict(),"fishing":fishing.to_dict(), "workers":workers.duplicate(true),"player_position":player_position.duplicate(), "order_choice":order_choice,"bakery_stage":bakery_stage,"flowers_unlocked":flowers_unlocked,
 		"quality":quality.duplicate(),"flour":flour,"mill_batch":mill_batch,"mill_remaining":mill_remaining,"care_charges":care_charges,"care_keys":care_keys, "coins": coins, "inventory": inventory.duplicate(), "plots": plots.duplicate(true),
 		"selected": selected, "order_index": order_index, "watermill": watermill, "expanded": expanded,
 		"helper": helper, "sound": sound, "show_keys": show_keys, "total_keys": total_keys,
@@ -399,12 +532,16 @@ func restore(data: Dictionary, offline: bool = true) -> bool:
 	if not location is Array or location.size() != 2 or not valid_number(location[0]) or not valid_number(location[1]): return false
 	if not valid_number(data.get("music_volume")): return false
 	if float(data.music_volume) < 0 or float(data.music_volume) > 1: return false
+	# 当前 v6 的可选邮局记录。没有这段的农场从首封信开始，不回填历史收获。
+	var post_candidate := ValleyPost.from_dict(data.post) if data.has("post") else ValleyPost.new()
+	if post_candidate == null: return false
 	var stats_candidate = Statistics.new()
 	var fishing_candidate = Fishing.new()
 	if not stats_candidate.restore(data.statistics) or not fishing_candidate.restore(data.fishing): return false
 	music_enabled = bool(data.music_enabled)
 	music_volume = float(data.music_volume)
 	statistics = stats_candidate
+	post = post_candidate
 	fishing = fishing_candidate
 	workers = staff.duplicate(true)
 	for person in workers: person.harvests = clampi(int(person.harvests),0,999999999)
@@ -441,9 +578,10 @@ func restore(data: Dictionary, offline: bool = true) -> bool:
 	if offline:
 		var away: float = clampf(Time.get_unix_time_from_system() - float(data.saved_at), 0, 3600)
 		# Offline progress stops at ripe crops; it does not simulate endless income.
+		var speed := (1.45 if watermill else 1.0) + post.friendship_bonus() * .01
 		for i in range(plot_count()):
 			var p: Dictionary = plots[i]
-			if p.crop >= 0: advance_plot(i,away*(1.45 if watermill else 1.0)/float(CROPS[p.crop].time))
+			if p.crop >= 0: advance_plot(i,away*speed/float(CROPS[p.crop].time))
 		advance_mill(away)
 	return true
 

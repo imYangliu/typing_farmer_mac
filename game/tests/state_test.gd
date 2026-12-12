@@ -20,8 +20,8 @@ func _init() -> void:
 	check(s.inventory[0] == 6,"first two fields give six wheat")
 	check(s.choose_order(0).ok and s.order_ready(),"market accepts starter goods")
 	s.choose_order(1)
-	check(s.inventory[0] == 6 and s.coins == 30,"changing order does not consume goods")
-	check(s.deliver().ok and s.coins == 65 and s.flowers_unlocked and s.bakery_stage == 1,"community unlocks flowers and preparation table")
+	check(s.inventory[0] == 6 and s.coins == 35,"changing order does not consume goods; harvest awards immediate bounty + combo")
+	check(s.deliver().ok and s.coins == 70 and s.flowers_unlocked and s.bakery_stage == 1,"community unlocks flowers and preparation table")
 	check(s.unlocked_crops() == 2 and s.order_choice == -1 and not s.deliver().ok,"delivery advances once and asks for next choice")
 	check(not s.choose_order(2).ok,"invalid choice rejected")
 	var market = State.new()
@@ -29,9 +29,9 @@ func _init() -> void:
 	market.harvest(1)
 	market.choose_order(0)
 	market.deliver()
-	check(market.coins == 95 and not market.flowers_unlocked and market.bakery_stage == 0 and market.unlocked_crops() == 2,"market earns more money with same crop progression")
+	check(market.coins == 100 and not market.flowers_unlocked and market.bakery_stage == 0 and market.unlocked_crops() == 2,"market earns more money with same crop progression")
 	s.selected = 3
-	check(s.plant(0).ok and s.coins == 53 and s.plots[0].crop == 3,"flower occupies and costs a plot")
+	check(s.plant(0).ok and s.coins == 58 and s.plots[0].crop == 3,"flower occupies and costs a plot")
 	check(not s.plant(0).ok and not s.harvest(0).ok,"flower cannot be overwritten or harvested")
 	s.selected = 0
 	s.plant(1)
@@ -118,7 +118,9 @@ func _init() -> void:
 	shop.quality = [4,0,0]
 	shop.bakery_stage = 2
 	shop.order_choice = 1
-	shop.sell_surplus()
+	var quote := shop.surplus_quote()
+	check(quote.count == 6 and quote.coins == 24 and shop.inventory[0] == 15 and shop.quality[0] == 4,"surplus quote does not consume reserved goods")
+	check(shop.sell_surplus() == quote.coins and shop.surplus_quote().count == 0,"sale matches live quote exactly once")
 	check(shop.inventory[0] == 9 and shop.quality[0] == 2,"selling reserves both flour ingredients and premium quota")
 	shop.inventory = [4,0,0]
 	shop.quality = [1,0,0]
@@ -150,7 +152,11 @@ func _init() -> void:
 	for field in saved:
 		var incomplete = saved.duplicate(true)
 		incomplete.erase(field)
-		check(not roundtrip.restore(incomplete,false),"incomplete current save rejected: "+field)
+		if field == "post":
+			# 邮局加入前写入的 v6 没有这一段。旧的农田字段仍逐一检查。
+			check(roundtrip.restore(incomplete,false) and roundtrip.post.total() == 0 and roundtrip.coins == s.coins and roundtrip.bakery_stage == s.bakery_stage,"existing v6 starts a fresh postal route")
+		else:
+			check(not roundtrip.restore(incomplete,false),"incomplete current save rejected: "+field)
 	var away = State.new()
 	away.watermill = true
 	away.inventory = [6,0,0]
@@ -185,15 +191,25 @@ func _init() -> void:
 	staff.toggle_worker(0,"active")
 	staff.toggle_worker(0,"replant")
 	staff.order_index = 2
+	var staff_coins_before: int = staff.coins
 	staff.plots[1].crop = 1
 	staff.plots[1].growth = 1.0
 	work = staff.worker_harvest(0,1)
-	check(work.ok and not work.replanted and staff.coins == 0 and staff.plots[1].crop == -1,"unaffordable replant leaves empty field without debt")
-	staff.coins = 2
-	staff.plots[1].crop = 1
-	staff.plots[1].growth = 1.0
-	work = staff.worker_harvest(0,1)
-	check(work.ok and work.replanted and staff.coins == 0 and staff.plots[1].crop == 1 and staff.selected == 2,"replant pays original seed cost without changing player selection")
+	check(work.ok and work.replanted and staff.coins == staff_coins_before + 2 and staff.plots[1].crop == 1 and staff.selected == 2,"worker harvest awards bounty and replants without changing player selection")
+	var flow_test: ValleyState = State.new()
+	flow_test.plots[0].crop = 0
+	flow_test.plots[0].growth = 1.0
+	var fh_before: int = flow_test.total_harvests
+	flow_test.typing(1, KeyboardFarm.MAC_CODES[0])
+	check(flow_test.total_harvests == fh_before + 1 and flow_test.plots[0].crop == 0 and flow_test.plots[0].growth == 0.0,"typing a ripe key auto-harvests and replants")
+	flow_test.typing(40, KeyboardFarm.MAC_CODES[1])
+	check(flow_test.flow_active,"sustained typing activates typing flow")
+	var pa: Dictionary = flow_test.plant_all()
+	check(pa.ok and pa.planted.size() > 0,"plant_all fills empty plots")
+	var pre_fish_coins: int = flow_test.coins
+	var pre_fish_growth: float = flow_test.plots[10].growth
+	var fish_reward: Dictionary = flow_test.claim_fish_reward({"fish": 0, "new": true, "record": true})
+	check(fish_reward.ok and flow_test.coins > pre_fish_coins and flow_test.plots[10].growth > pre_fish_growth,"fishing reward pays coins and boosts farm growth")
 	staff.plots[3].crop = 3
 	staff.plots[3].growth = 1.0
 	check(not staff.worker_harvest(0,3).ok and not staff.worker_harvest(0,1).ok,"staff leaves flowers and immature plants alone")
@@ -208,6 +224,7 @@ func _init() -> void:
 	corrupt_staff.player_position[0] = INF
 	check(not roundtrip.restore(corrupt_staff),"non-finite player position rejected")
 	test_statistics_and_fishing()
+	test_post()
 	print("STATE TESTS: %d checks, %d failures" % [checks,failed])
 	quit(0 if failed == 0 else 1)
 
@@ -289,6 +306,22 @@ func test_statistics_and_fishing() -> void:
 	check(3 not in pool.candidates() and 11 not in pool.candidates(),"moonlight species hidden in daytime")
 	pool.night = true
 	check(3 in pool.candidates() and 11 in pool.candidates(),"night unlocks both moonlight species")
+	# 对照同一组随机数。鱼群提高新鱼权重，但白天仍遇不到夜钓限定鱼。
+	var targeted := FishingState.new()
+	targeted.spot = 2
+	targeted.collection[6] = 1
+	targeted.collection[4] = 1
+	var finds := [0, 0]
+	for mode in 2:
+		targeted.aim = targeted.school() if mode == 1 else Vector2(.5,.6)
+		check(targeted.at_school() == (mode == 1), "gold ripple aim test")
+		targeted.rng.seed = 65
+		for i in 200:
+			targeted.phase = "idle"
+			targeted.cast()
+			if targeted.hooked == 2: finds[mode] += 1
+			if targeted.hooked in [3,11]: check(false, "school does not bypass time restriction")
+	check(finds[1] > finds[0] and finds[1] < 200, "school favors undiscovered fish without guaranteeing one")
 	var seen: Dictionary = {}
 	for region in range(3):
 		for is_night in [false,true]:
@@ -322,3 +355,120 @@ func test_statistics_and_fishing() -> void:
 	broken = s.to_dict()
 	broken.music_enabled = "yes"
 	check(not restored.restore(broken,false),"invalid music enabled flag rejected")
+
+func test_post() -> void:
+	var post := ValleyPost.new("2028-02-28")
+	var start_notes := post.melody()
+	check(start_notes.size() == 12 and start_notes == post.melody(), "12 daily notes reproducible")
+	for i in start_notes.size():
+		check(start_notes[i] >= 0 and start_notes[i] < 26 and start_notes[i] not in start_notes.slice(maxi(0,i-4), i), "distinct recent notes")
+	check(not post.plan(-1) and not post.plan(4) and post.plan(2) and post.today_card() == 12, "choose today before first delivery")
+	post.work(post.key_target()-1,post.harvest_target()-1)
+	check(post.total() == 0 and not post.delivered_today(), "partial tasks cannot be added together")
+	var partial := ValleyPost.from_dict(JSON.parse_string(JSON.stringify(post.to_dict())))
+	check(partial != null and partial.keys == post.keys and partial.harvests == post.harvests, "partial progress persists")
+	post.work(0,1)
+	check(post.total() == 1 and post.leaves == 1 and post.placed == 6 and post.unread == 12, "first harvest delivery places route gift")
+	check(post.plan(3) and post.today_card() == 12 and post.next_card() == 18, "change tomorrow without moving today's letter")
+	check(not post.fish_at((post.spot()+1)%3,post.night()) and not post.fish_at(post.spot(),not post.night()),"fish spot and lighting required")
+	check(post.fish_at(post.spot(),post.night()) and not post.fish_at(post.spot(),post.night()),"one fishing credit")
+	for result in [5555,5560,5200]: post.finish_tune(result)
+	post.work(1050,120)
+	check(post.total() == 1 and post.leaves == 3 and post.done_count() == 3 and post.best_ms == 5200 and post.record_ms == 5200,"one card, three leaves, best of three plays")
+	check(not post.advance_to("2028-02-27") and not post.advance_to(post.day) and not post.advance_to("2028-02-30") and post.done_count() == 3, "same date, rollback and invalid date keep daily receipts")
+	check(post.advance_to("2028-02-29") and post.melody() != start_notes and post.today_card() == 18 and post.done_count() == 0 and post.best_ms == 0 and post.record_ms == 5200, "leap day resets only daily progress")
+	check(post.advance_to("2028-06-07") and post.total() == 1 and post.unread == 12 and post.leaves == 3, "no decay, skip or free mail after long absence")
+	post.fish_at(post.spot(),post.night())
+	check(post.copies(18) == 1 and post.has_gift(9) and post.placed == 6,"first summer or winter visit does not replace a chosen gift")
+	var data := post.to_dict()
+	for field in data:
+		var invalid := data.duplicate(true)
+		invalid.erase(field)
+		check(ValleyPost.from_dict(invalid) == null, "reject missing postal field " + field)
+	for item in [["visits", [1,0,0]],["visits",[0,0,1,0]],["keys",1.5],["leaves",7],["owned",4095],["placed",11],["unread",5],["best_ms",35],["route",-1]]:
+		var invalid := data.duplicate(true)
+		invalid[item[0]] = item[1]
+		check(ValleyPost.from_dict(invalid) == null,"reject invalid mail " + item[0])
+
+	var farm := ValleyState.new()
+	farm.post = ValleyPost.new("2026-12-12")
+	farm.harvest_and_replant(0, true)
+	check(farm.post.harvests == 0,"helper harvests cannot deliver mail")
+	farm.harvest(1)
+	check(farm.post.harvests == 1,"manual harvest credited")
+	farm.typing(80)
+	farm.typing(80)
+	check(farm.post.total() == 1 and farm.post.placed == 0,"typing alone delivers a letter")
+	check(not farm.place_souvenir(-1) and not farm.place_souvenir(12) and not farm.place_souvenir(1) and not farm.rain_for_leaves(),"out of range or locked, cannot spend missing leaves")
+	for i in 2:
+		farm.post.advance_to(KeyStatistics.date_before(farm.post.day,-1))
+		farm.post.finish_tune(6500)
+	farm.coins = 59
+	check(farm.post.unlocked(1) and not farm.place_souvenir(1) and farm.post.leaves == 3 and farm.coins == 59,"no partial payment")
+	farm.coins = 100
+	check(farm.place_souvenir(1) and farm.post.leaves == 1 and farm.coins == 40, "craft tier two once")
+	check(farm.place_souvenir(0) and farm.place_souvenir(1) and farm.coins == 40 and farm.post.leaves == 1,"owned gifts free to swap")
+	farm.post.work(200,0)
+	for plot in farm.plots:
+		if plot.crop >= 0: plot.growth = 1.0
+	check(not farm.rain_for_leaves() and farm.post.leaves == 2,"no rain charge for fully grown farm")
+	farm.plots[0].crop = 0
+	farm.plots[0].growth = .2
+	check(farm.rain_for_leaves() and is_equal_approx(farm.plots[0].growth,.55) and farm.post.leaves == 0,"rain growth and exact spend")
+	var saved := farm.to_dict()
+	var restored := ValleyState.new()
+	check(restored.restore(JSON.parse_string(JSON.stringify(saved)),false) and restored.post.to_dict() == farm.post.to_dict(), "v6 retains completed mail and purchases")
+	saved.post.leaves = -1
+	saved.coins = 0
+	check(not restored.restore(saved,false) and restored.coins == 40 and restored.post.placed == 1, "damaged mail rejected before applying farm changes")
+
+	# 走完四条邮路，再重走一轮。每天模拟关机重开，确认集齐前不发重复卡。
+	post = ValleyPost.new("2027-12-19")
+	for i in 48:
+		var id := i % 24
+		check(post.today_card() == id and post.copies(id) == i / 24,"next unseen card or gold stamp on day %d" % i)
+		post.finish_tune(3000+i)
+		var reload := ValleyPost.from_dict(JSON.parse_string(JSON.stringify(post.to_dict())))
+		check(reload != null and reload.today_card() == id and reload.total() == i+1 and reload.collected() == mini(24,i+1),"roundtrip mail on day %d" % i)
+		if reload == null: return
+		post = reload
+		post.finish_tune(2900)
+		check(post.leaves == i+1 and post.copies(id) == i/24 + 1,"no duplicate on replay")
+		if i in [5,11,17]: check(not post.plan(i/6),"complete routes wait until all cards found")
+		post.advance_to(KeyStatistics.date_before(post.day,-1))
+	check(post.collected() == 24 and post.total() == 48 and post.visits == [12,12,12,12] and post.plan(3),"two full routes through the valley")
+	for id in 12: check(post.unlocked(id),"all souvenir patterns available")
+
+	# 招待不动委托和待磨的材料。好感只增不减，满档后不消耗。
+	farm = ValleyState.new()
+	farm.post = ValleyPost.new("2026-11-24")
+	farm.inventory = [9,4,1]
+	farm.quality = [2,0,0]
+	farm.order_choice = 1
+	farm.bakery_stage = 2
+	check(farm.post.guest() == -1 and not farm.treat_guest(0), "no treat without guest")
+	for i in 6:
+		farm.post.advance_to(KeyStatistics.date_before(farm.post.day,-1))
+		farm.post.work(300,0)
+	check(farm.post.guest() == 0 and not farm.treat_guest(0) and not farm.treat_guest(1), "guest joins on last letter, flour and order reserved")
+	farm.inventory[0] += 1
+	check(not farm.treat_guest(3) and not farm.treat_guest(-1) and farm.treat_guest(0) and farm.inventory[0] == 9 and farm.quality[0] == 2, "favorite uses one spare normal wheat")
+	check(farm.post.bonds[0] == 2 and not farm.treat_guest(2) and farm.inventory[2] == 1, "favorite earns two hearts, once per day")
+	check(restored.restore(JSON.parse_string(JSON.stringify(farm.to_dict())),false) and restored.post.bonds[0] == 2 and not restored.treat_guest(2), "meal and progress survive relaunch")
+	farm.post.advance_to("2027-04-01")
+	check(farm.post.bonds[0] == 2 and farm.treat_guest(2) and farm.post.friendship_bonus() == 1, "no decay, other food earns one point, first permanent bonus")
+	var growth: float = farm.plots[2].growth
+	farm.tick(1)
+	check(is_equal_approx(farm.plots[2].growth,growth + 1.01/85.0),"friend bonus applied to real growth")
+	farm.post = post
+	farm.inventory = [99,99,99]
+	for i in 32:
+		post.advance_to(KeyStatistics.date_before(post.day,-1))
+		var who := post.guest()
+		check(who >= 0 and farm.treat_guest(ValleyPost.FAVORITES[who]) and post.guest() == who,"daily visitor rotates")
+	post.advance_to(KeyStatistics.date_before(post.day,-1))
+	check(post.bonds == [15,15,15,15] and post.friendship_bonus() == 12 and not farm.treat_guest(0),"all bonds capped and no wasted treats")
+	for entry in [["bonds",[0,0,0,16]],["bonds",[1,0]],["treated",4],["treated",-2]]:
+		var bad := post.to_dict()
+		bad[entry[0]] = entry[1]
+		check(ValleyPost.from_dict(bad) == null,"reject bad guest data")

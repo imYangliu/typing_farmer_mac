@@ -38,7 +38,7 @@ func draw_key(label_: String, code: int, rect: Rect2, peak: int, compact: bool) 
 	var count: int = int(counts.get(str(code),0))
 	# Square root keeps less-used keys distinguishable without inventing a ranking.
 	var strength: float = sqrt(float(count)/peak)
-	var color: Color = Color("ddd2b3") if count == 0 else Color("bfd79c").lerp(Color("33735b"),strength)
+	var color: Color = Color("fff9e7") if count == 0 else Color("c7e3a3").lerp(Color("23674d"),strength)
 	draw_style_box(key_style(color),rect)
 	var ink = Color("fff4cf") if strength > 0.55 else Color("394c37")
 	var text_size: int = 11 if label_.length() > 5 else 14
@@ -51,10 +51,10 @@ func draw_key(label_: String, code: int, rect: Rect2, peak: int, compact: bool) 
 func key_style(color: Color) -> StyleBoxFlat:
 	var style_ = StyleBoxFlat.new()
 	style_.bg_color = color
-	style_.border_color = Color("9b916f")
+	style_.border_color = color.darkened(.26)
 	style_.set_border_width_all(1)
 	style_.border_width_bottom = 3
-	style_.set_corner_radius_all(3)
+	style_.set_corner_radius_all(8)
 	return style_
 
 func _gui_input(event: InputEvent) -> void:
